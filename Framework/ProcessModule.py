@@ -19,7 +19,7 @@ POST /api/rpa/vibra/edicoes, com as mesmas regras de erro do cadastro."""
 
 import os
 from datetime import date, timedelta
-from typing import List
+from typing import List, Optional
 
 from selenium.common.exceptions import WebDriverException
 
@@ -188,8 +188,8 @@ def process_items(items: List[dict], config: BotConfig, log_module: LogModule) -
                 kind = "exclusao" if item.get("isDeletion") else "edicao" if item.get("isEdit") else "programacao"
                 screenshot_name = f"erro_{kind}_{index}.png"
                 screenshot_path = _save_screenshot(driver, screenshot_name)
-                _handle_error(config, item, exc, screenshot_path, log_module)
-                _set_processing(config, item, False)
+                retry_attempt = _handle_error(config, item, exc, screenshot_path, log_module)
+                _set_processing(config, item, False, retry=_retry_info(exc, retry_attempt))
                 continue
 
             print(f"[OK] Programação da placa {item['plate']}: {status}.")
@@ -464,9 +464,17 @@ def _shows_processing(item: dict) -> bool:
     return not item.get("isDeletion") and bool(item.get("reportToPortal")) and bool(item.get("tripId"))
 
 
-def _set_processing(config: BotConfig, item: dict, processing: bool) -> None:
+def _retry_info(exc: Exception, attempt: Optional[int]) -> Optional[dict]:
+    if attempt is None:
+        return None
+    return {"message": short_error(exc), "attempt": attempt, "maxAttempts": MAX_TECHNICAL_ATTEMPTS}
+
+
+def _set_processing(config: BotConfig, item: dict, processing: bool, retry: Optional[dict] = None) -> None:
     """Selo PROCESSANDO da viagem no quadro do portal e, enquanto ligado, a etapa atual
-    (report_step do VibraPortal). Falha só avisa: o selo não pode impedir o cadastro."""
+    (report_step do VibraPortal). retry = erro técnico que fica para o próximo ciclo: o
+    quadro mostra a falha (NOVA TENTATIVA) em vez de a viagem só sair do processamento.
+    Falha só avisa: o selo não pode impedir o cadastro."""
     set_step_reporter(None)
     if not _shows_processing(item):
         return
@@ -476,6 +484,7 @@ def _set_processing(config: BotConfig, item: dict, processing: bool) -> None:
         report_processing(
             config.portal_api_url, config.portal_api_token, item["tripId"], processing, action,
             step=first_step if processing else None, start=processing, progress=0 if processing else None,
+            retry=retry,
         )
     except Exception as exc:  # noqa: BLE001 - só o selo do quadro
         state = "processando" if processing else "fim do processamento"
@@ -547,9 +556,11 @@ def _write_result(log_module: LogModule, item: dict, status: str, selected: dict
         )
 
 
-def _handle_error(config: BotConfig, item: dict, exc: Exception, screenshot_path: str, log_module: LogModule) -> None:
+def _handle_error(config: BotConfig, item: dict, exc: Exception, screenshot_path: str, log_module: LogModule) -> Optional[int]:
     """Erro de dados vai direto ao portal. Erro técnico fica para o próximo ciclo
-    até MAX_TECHNICAL_ATTEMPTS seguidas; aí também vai, para não ficar em loop."""
+    até MAX_TECHNICAL_ATTEMPTS seguidas; aí também vai, para não ficar em loop.
+    Devolve o nº da tentativa quando o erro técnico fica para o próximo ciclo (None =
+    erro já enviado ao portal)."""
     technical_detail = f"{short_error(exc)} (screenshot: {screenshot_path})"
     attempts = item.get("technicalErrors", 0) + 1
     if isinstance(exc, RegistrationError):
@@ -573,7 +584,7 @@ def _handle_error(config: BotConfig, item: dict, exc: Exception, screenshot_path
         if not isinstance(exc, RegistrationError):
             print(f"[INFO]   Erro técnico {attempts}/{MAX_TECHNICAL_ATTEMPTS} - nova tentativa no próximo ciclo.")
         _write_result(log_module, item, STATUS_ERROR, detail=technical_detail)
-        return
+        return None if isinstance(exc, RegistrationError) else attempts
 
     print(f"[INFO]   Detalhe técnico: {technical_detail}")
     if item.get("isDeletion"):

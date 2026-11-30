@@ -109,6 +109,10 @@ um pedido dividido em várias viagens é cadastrado viagem a viagem.
   No quadro de viagens aparece o selo PROCESSANDO no lugar de EDIÇÃO/ERRO; marca com mais de 30 min
   é ignorada (agente caiu no meio). O quadro recarrega sozinho a cada 30 s se houver viagem liberada.
   Falha nessa chamada só gera `[AVISO]`.
+  **Erro técnico com nova tentativa** (antes da `MAX_TECHNICAL_ATTEMPTS`ª): em vez de só desligar o selo, o agente
+  manda `processing: false` + `retry: { message, attempt, maxAttempts }` (migração 046 do portal: `retry_message`,
+  `retry_attempt`, `retry_max_attempts`). No quadro: selo NOVA TENTATIVA no compartimento e aviso laranja
+  (`RpaRetryNotice`) com a falha; o próximo início (`start`) limpa; marca de retry vale 120 min.
   **Etapas**: enquanto processa, cada passo vai na mesma rota com `step` (migração 041 do portal: `step`,
   `step_at`; `start: true` só no início da viagem) e aparece numa faixa acima dos compartimentos
   ("Agente RPA · Vibra: Carregando o compartimento C3..."). No VibraPortal é `report_step(texto)`
@@ -290,6 +294,10 @@ Consulta (edição)    rótulos 'Data Programada' (2 inputs); Cliente = select2 
                      Seletores tentados UM POR VEZ (`_delete_links`), nunca o lápis: XPath com '|'
                      volta na ordem do documento e o onclick do lápis também cita 'confirmDialog'
                      (em 30/11 o robô clicou no lápis em vez da lixeira).
+                     Modal que não abre (30/11, prog. 4041634811): `_open_delete_dialog` tenta clique
+                     normal, depois via JS, depois o próximo candidato (15 s cada); aceita também o
+                     'Excluir' de um modal visível que fale em exclusão (se o id mudar). O [AVISO]
+                     imprime o HTML clicado.
                      Modal 'Alterar' e Pesquisa de Remessas da alteração não confirmados via DOM
 Alterar Compartim.   (confirmado via DOM) 'Placa: X' e Transportador em texto fixo; #comboPool;
                      carregado: td Ação > a[title='Excluir produto do compartimento'] (onclick

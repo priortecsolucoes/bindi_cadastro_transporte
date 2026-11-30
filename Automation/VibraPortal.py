@@ -17,6 +17,7 @@ from dotenv import load_dotenv
 from selenium import webdriver
 from selenium.common.exceptions import (
     ElementClickInterceptedException,
+    ElementNotInteractableException,
     StaleElementReferenceException,
     TimeoutException,
 )
@@ -1393,6 +1394,12 @@ DELETE_SCHEDULE_BUTTON_XPATH = (
 # programação N ?" > a#formConProg:btnExcluir 'Excluir' (onclick mojarra, render pnlProgramacoes).
 DELETE_DIALOG_ID = "formConProg:confirmDialog"
 DELETE_CONFIRM_BUTTON_ID = "formConProg:btnExcluir"
+DELETE_CONFIRM_FALLBACK_XPATH = (
+    ".//*[(self::a or self::button or self::input) and "
+    "(normalize-space(.)='Excluir' or @value='Excluir')]"
+)
+DELETE_DIALOG_WAIT_SECONDS = 15
+MAX_DELETE_LINK_CANDIDATES = 2
 EDIT_PENCIL_XPATH = (
     ".//a[contains(@onclick,'Alterar')]"
     " | .//*[contains(@id,'AlterarProgramacao')]//a"
@@ -1736,17 +1743,14 @@ def delete_schedule(driver: webdriver.Chrome, schedule_number: str) -> None:
         )
     print(f"[INFO] Consulta > Excluir Programação {schedule_number}")
     report_step(f"Excluindo a programação {schedule_number} na Vibra", PROGRESS_DELETE)
-    _scroll_and_click(driver, trash_links[0])
-    _wait_ajax_idle(driver)
-    try:
-        confirm = WebDriverWait(driver, DEFAULT_TIMEOUT).until(
-            lambda d: next((b for b in d.find_elements(By.ID, DELETE_CONFIRM_BUTTON_ID) if b.is_displayed()), False)
-        )
-    except TimeoutException as exc:
-        raise RuntimeError(
-            f"Modal 'Exclusão de Programação' (botão #{DELETE_CONFIRM_BUTTON_ID}) não abriu em {DEFAULT_TIMEOUT}s."
-        ) from exc
-    dialog_text = " ".join(driver.find_element(By.ID, DELETE_DIALOG_ID).text.split())
+    confirm = _open_delete_dialog(driver, schedule_number)
+    dialog_text = " ".join(
+        driver.execute_script(
+            "var m = arguments[0].closest('.modal') || document.getElementById(arguments[1]);"
+            "return m ? m.innerText : '';",
+            confirm, DELETE_DIALOG_ID,
+        ).split()
+    )
     if schedule_number.lstrip("0") not in dialog_text:
         raise RuntimeError(f"Modal de exclusão não é da programação {schedule_number}: '{dialog_text[:200]}'.")
     _remove_error_messages(driver)
@@ -1764,6 +1768,69 @@ def delete_schedule(driver: webdriver.Chrome, schedule_number: str) -> None:
     if errors:
         raise RegistrationError(f"A Vibra recusou a exclusão da programação {schedule_number}: {' | '.join(errors)}")
     print(f"[OK] Programação {schedule_number} excluída na Vibra.")
+
+
+def _open_delete_dialog(driver: webdriver.Chrome, schedule_number: str):
+    """Clica na lixeira até o modal de confirmação abrir: clique normal e, se o modal
+    não vier, clique via JS (dispara o onclick mojarra do <a> direto), depois o próximo
+    candidato a lixeira. Em 30/11 o clique normal não abriu o modal (prog. 4041634811):
+    sem nada aberto, o erro leva o HTML do que foi clicado e o que havia na tela."""
+    attempts = []
+    for link_index in range(MAX_DELETE_LINK_CANDIDATES):
+        for method in ("normal", "JS"):
+            row = _find_schedule_row_on_page(driver, schedule_number)
+            if row is None:
+                raise RuntimeError(f"Programação {schedule_number} sumiu da Consulta antes da exclusão.")
+            links = _delete_links(driver, row)
+            if link_index >= len(links):
+                break
+            link = links[link_index]
+            link_html = " ".join((link.get_attribute("outerHTML") or "").split())[:300]
+            try:
+                if method == "normal":
+                    _scroll_and_click(driver, link)
+                else:
+                    driver.execute_script("arguments[0].click();", link)
+            except (StaleElementReferenceException, ElementNotInteractableException) as exc:
+                attempts.append(f"{method} em {link_html}: {type(exc).__name__}")
+                continue
+            _wait_ajax_idle(driver)
+            confirm = _wait_delete_confirm(driver, DELETE_DIALOG_WAIT_SECONDS)
+            if confirm is not None:
+                return confirm
+            attempts.append(f"{method} em {link_html}: modal não abriu")
+            print(
+                f"[AVISO] Lixeira da programação {schedule_number} clicada ({method}) e o modal de exclusão não "
+                f"abriu em {DELETE_DIALOG_WAIT_SECONDS}s - tentando de outro jeito. Clicado: {link_html}"
+            )
+            _close_open_modals(driver)
+    modals = " | ".join(t[:150] for t in _visible_texts(driver, ".modal, [role='dialog']")) or "nenhum modal visível"
+    raise RuntimeError(
+        f"Modal 'Exclusão de Programação' (botão #{DELETE_CONFIRM_BUTTON_ID}) não abriu depois de "
+        f"{len(attempts)} clique(s) na lixeira da programação {schedule_number}. Tentativas: "
+        f"{' || '.join(attempts) or 'nenhuma lixeira clicável'}. Na tela: {modals}. {_page_summary(driver)}"
+    )
+
+
+def _wait_delete_confirm(driver: webdriver.Chrome, timeout: int):
+    """Botão 'Excluir' do modal de confirmação: pelo id confirmado via DOM ou, se a Vibra
+    mudar o id, o 'Excluir' de um modal visível que fale em exclusão. None se não abrir."""
+    def find(d):
+        by_id = next((b for b in d.find_elements(By.ID, DELETE_CONFIRM_BUTTON_ID) if b.is_displayed()), None)
+        if by_id is not None:
+            return by_id
+        for modal in d.find_elements(By.CSS_SELECTOR, ".modal, [role='dialog']"):
+            if not modal.is_displayed() or "exclus" not in modal.text.lower():
+                continue
+            for button in modal.find_elements(By.XPATH, DELETE_CONFIRM_FALLBACK_XPATH):
+                if button.is_displayed():
+                    return button
+        return False
+
+    try:
+        return WebDriverWait(driver, timeout, ignored_exceptions=(StaleElementReferenceException,)).until(find)
+    except TimeoutException:
+        return None
 
 
 def _delete_links(driver: webdriver.Chrome, row) -> list:

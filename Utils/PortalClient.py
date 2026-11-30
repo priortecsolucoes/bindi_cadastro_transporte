@@ -219,12 +219,15 @@ def report_processing(
     start: bool = False,
     timeout: int = REQUEST_TIMEOUT_SECONDS,
     progress: Optional[int] = None,
+    retry: Optional[dict] = None,
 ) -> None:
     """POST /api/rpa/vibra/processando - liga (processing=True) ou desliga o selo
     PROCESSANDO da viagem no quadro. action = 'register' ou 'edit'; step = etapa atual
     ("Aguardando a tela de Compartimentação"...), mostrada embaixo do selo; start=True
     marca o início da viagem (zera o tempo decorrido); progress = percentual 0-100 da
-    barra do quadro.
+    barra do quadro; retry (com processing=False) = {message, attempt, maxAttempts} de um
+    erro técnico que o agente tenta de novo no próximo ciclo: o quadro mostra a falha em
+    vez de só apagar o selo (migração 046 do portal).
     Levanta RuntimeError; quem chama só avisa (o selo não pode parar o cadastro)."""
     url = f"{base_url.rstrip('/')}/api/rpa/vibra/processando"
     payload = {"tripId": trip_id, "processing": processing, "action": action, "start": start}
@@ -232,6 +235,8 @@ def report_processing(
         payload["step"] = step[:200]
     if progress is not None:
         payload["progress"] = progress
+    if retry:
+        payload["retry"] = {**retry, "message": str(retry.get("message", ""))[:400]}
     try:
         response = requests.post(url, headers=_headers(token), json=payload, timeout=timeout)
     except requests.RequestException as exc:
