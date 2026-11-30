@@ -15,7 +15,7 @@ from Framework.RPAFrameworkException import RPAFrameworkException
 from Log.LogModule import LogModule
 from Utils.AgentMonitor import monitored_run
 
-DEFAULT_SCHEDULE_INTERVAL_MINUTES = 5
+DEFAULT_SCHEDULE_INTERVAL_MINUTES = 1
 
 
 AGENT_CODE = "vibra_cadastro"
@@ -41,7 +41,7 @@ def _run_pipeline() -> None:
 
 
 def _schedule_interval_minutes() -> float:
-    raw_value = os.environ.get("SCHEDULE_INTERVAL_MINUTES", "").strip() or str(DEFAULT_SCHEDULE_INTERVAL_MINUTES)
+    raw_value = os.environ.get("SCHEDULE_INTERVAL_MINUTES", "1").strip() or str(DEFAULT_SCHEDULE_INTERVAL_MINUTES)
     try:
         minutes = float(raw_value.replace(",", "."))
     except ValueError as exc:

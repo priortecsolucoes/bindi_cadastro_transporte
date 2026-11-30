@@ -224,7 +224,9 @@ def _register_trip(driver, main_handle: str, config: BotConfig, item: dict) -> t
     company = select_company(driver, config.company)
     open_fob_registration(driver)
     first_pool = item["pools"][0]["pool"]
-    filled = fill_registration(driver, first_pool, item.get("plates") or [item["plate"]], item["carrier"])
+    filled = fill_registration(
+        driver, first_pool, item.get("plates") or [item["plate"]], item["carrier"], _pool_tax_id(item["pools"][0])
+    )
     if filled["plate"] != item["plate"]:
         print(f"[INFO] Vibra aceitou a carreta {filled['plate']} (a {item['plate']} foi recusada).")
         item["plate"] = filled["plate"]
@@ -272,7 +274,9 @@ def _edit_trip(driver, main_handle: str, config: BotConfig, item: dict, log_modu
     first_pool = item["pools"][0]["pool"]
     # Placa e transportador ficam fixos na alteração: só confere a placa e seleciona o Pool.
     try:
-        filled = fill_edit_registration(driver, first_pool, item.get("plates") or [item["plate"]], item["carrier"])
+        filled = fill_edit_registration(
+            driver, first_pool, item.get("plates") or [item["plate"]], item["carrier"], _pool_tax_id(item["pools"][0])
+        )
     except PlateChangedError as exc:
         # A placa só aparece na tela de alteração: volta à Consulta para excluir.
         go_home(driver, main_handle)
@@ -343,6 +347,10 @@ def _delete_trip_schedule(driver, main_handle: str, config: BotConfig, item: dic
     delete_schedule(driver, number)
     detail = f"{DELETION_REQUEST_LABEL} {item['deletionRequestId']} | Programação {number} excluída na Vibra"
     return company, {}, STATUS_SCHEDULE_DELETED, detail, number, "", ""
+
+
+def _pool_tax_id(pool_part: dict) -> str:
+    return next((order.get("stationTaxId") for order in pool_part.get("orders") or [] if order.get("stationTaxId")), "")
 
 
 def _query_clients(item: dict) -> List[dict]:

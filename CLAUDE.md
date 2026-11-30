@@ -38,7 +38,9 @@ home (`https://cn.vibraenergia.com.br/home/#/`) > fecha o popup Informativos > a
 fixa `VIBRA_UNIDADE` (padrão `10076 - POSTO ZEPPE SAO JOSE LTDA`: o Pool dela lista todos os
 postos; compara sem acentos e também sem o código "10076 - ") > menu lateral > Programação >
 Programação FOB > Cadastrar > Pesquisar > aguarda a tela de Compartimentação (pode demorar
-minutos) > Pool do 1º posto > Placa > Buscar > Transportador > carrega cada remessa no
+minutos) > Pool do 1º posto (`_select_pool`/`choose_pool_option`: pelo **CNPJ** `orders[].stationTaxId` - a
+opção começa com ele -, senão pelas palavras **inteiras** do nome; nunca por trecho: "Rd" casava com "JARDIM";
+nome que casa com mais de um posto = `RegistrationError`) > Placa > Buscar > Transportador > carrega cada remessa no
 compartimento programado, **trocando o Pool antes dos compartimentos de cada posto** (confere
 que a troca não desfez os já carregados) > Continuar > Agendamento (data/hora do portal; se o horário não estiver livre, o livre mais
 próximo a até `MAX_SCHEDULE_TIME_DIFF_MINUTES` = 60 min, empate = o mais cedo, avisado na

@@ -519,12 +519,14 @@ def _search_shipments_and_wait_compartments(driver: webdriver.Chrome) -> None:
     _install_ajax_monitor(driver)
 
 
-def fill_registration(driver: webdriver.Chrome, pool: str, plates: List[str], carrier: str) -> Dict[str, str]:
+def fill_registration(
+    driver: webdriver.Chrome, pool: str, plates: List[str], carrier: str, pool_tax_id: str = ""
+) -> Dict[str, str]:
     """Preenche Pool, Placa (+ Buscar) e Transportador na tela de Compartimentação.
     plates = carretas do conjunto, na ordem: se a Vibra recusar uma ("O veículo
     informado está inválido..."), tenta a próxima. Devolve o texto das opções
     selecionadas nos combos e a placa aceita."""
-    selected_pool = _select_pool(driver, pool)
+    selected_pool = _select_pool(driver, pool, pool_tax_id)
 
     refusals = []
     accepted_plate = ""
@@ -596,6 +598,7 @@ CONTINUE_BUTTON_XPATH = (
     "//*[self::a or self::button][normalize-space()='Continuar']"
     " | //input[(@type='submit' or @type='button') and @value='Continuar']"
 )
+POOL_SELECT_ID = "comboPool"
 POOL_NOT_FOUND_MESSAGE = (
     "Posto '{pool}' não encontrado no Pool da Programação FOB da Vibra (unidade VIBRA_UNIDADE). Confira o "
     "nome do posto na distribuidora (cadastro do posto) ou se a Vibra liberou esse posto para a BindiLog."
@@ -613,6 +616,7 @@ def load_compartments(
     capacidade (igual ao portal Bindi Log).
     Devolve um resumo por compartimento ("C5 0265807114 ETANOL ... 3 m³") e o
     texto do Pool selecionado para cada posto trocado."""
+    tax_ids = {order.get("vibraPool") or current_pool: order.get("stationTaxId") or "" for order in orders}
     allocations = [
         (
             order.get("vibraPool") or current_pool,
@@ -637,7 +641,7 @@ def load_compartments(
     loaded: List[Tuple[int, str]] = []
     for pool, order_number, product_name, compartment_number, capacity_m3 in allocations:
         if pool != current_pool:
-            selected_pools[pool] = _select_pool(driver, pool)
+            selected_pools[pool] = _select_pool(driver, pool, tax_ids.get(pool, ""))
             _check_still_loaded(driver, loaded, pool)
             current_pool = pool
         print(
@@ -679,12 +683,67 @@ def load_compartments(
     return summary, selected_pools
 
 
-def _select_pool(driver: webdriver.Chrome, pool: str) -> str:
-    print(f"[INFO] Pool: {pool}")
+def _select_pool(driver: webdriver.Chrome, pool: str, tax_id: str = "") -> str:
+    """Escolhe o posto no Pool pelo CNPJ (a opção começa com ele: "07589892000157 - AQUILAE
+    DO JARDIM LTDA (POSTO JARDIM)") ou, sem CNPJ igual, pelas palavras inteiras do nome.
+    Não por trecho de texto: o posto "Rd" casava com "JARDIM"."""
+    print(f"[INFO] Pool: {pool}" + (f" (CNPJ {tax_id})" if tax_id else ""))
     report_step(f"Selecionando o posto {pool} no Pool")
-    selected = _select_select2(driver, "comboPool", pool, not_found_message=POOL_NOT_FOUND_MESSAGE.format(pool=pool))
+    not_found = POOL_NOT_FOUND_MESSAGE.format(pool=pool)
+    try:
+        options = WebDriverWait(driver, DEFAULT_TIMEOUT).until(lambda d: _combo_options(d, POOL_SELECT_ID) or False)
+    except TimeoutException as exc:
+        raise RuntimeError(f"Combo Pool (#{POOL_SELECT_ID}) sem opções em {DEFAULT_TIMEOUT}s.") from exc
+    option_texts = [text for _, text in options]
+    chosen, reason = choose_pool_option(option_texts, pool, tax_id)
+    if chosen is None:
+        raise RegistrationError(not_found, f"{reason}; opções no Pool: {' | '.join(option_texts[:MAX_LOGGED_COMBO_OPTIONS])}")
+    value = options[option_texts.index(chosen)][0]
+    driver.execute_script(
+        """
+        var s = document.getElementById(arguments[0]);
+        try { jQuery(s).select2('close'); } catch (e) {}
+        jQuery(s).val(arguments[1]).trigger('change');
+        """,
+        POOL_SELECT_ID,
+        value,
+    )
+    print(f"[OK]   -> selecionado: {chosen} ({reason})")
     _wait_page_ready(driver)
-    return selected
+    return chosen
+
+
+def choose_pool_option(option_texts: List[str], pool: str, tax_id: str = "") -> Tuple[Optional[str], str]:
+    """Devolve (opção, como casou) ou (None, motivo). Nome: todas as palavras do posto no
+    portal precisam estar inteiras na opção; mais de uma opção = ambíguo (erro, não chuta)."""
+    tax_digits = re.sub(r"\D", "", tax_id or "")
+    if len(tax_digits) == 14:
+        for text in option_texts:
+            if re.sub(r"\D", "", text.split(" - ", 1)[0]) == tax_digits:
+                return text, "pelo CNPJ"
+    wanted = _product_words(pool or "")
+    if not wanted:
+        return None, "posto sem nome"
+    candidates = [text for text in option_texts if wanted <= _product_words(text.split(" - ", 1)[-1])]
+    if len(candidates) == 1:
+        return candidates[0], "pelo nome" + (f" (CNPJ {tax_id} não está no Pool)" if tax_digits else "")
+    if candidates:
+        return None, f"nome '{pool}' casa com mais de um posto do Pool ({' | '.join(candidates)}) - informe o CNPJ do posto"
+    return None, f"nenhuma opção com CNPJ {tax_id or '-'} nem com as palavras de '{pool}'"
+
+
+def _combo_options(driver: webdriver.Chrome, select_id: str) -> List[Tuple[str, str]]:
+    """Opções reais do <select> (sem o 'Selecione'), como (value, texto)."""
+    options = driver.execute_script(
+        """
+        var s = document.getElementById(arguments[0]);
+        if (!s) return [];
+        return Array.from(s.options).filter(function (o) { return o.value; })
+            .map(function (o) { return [o.value, o.text.trim()]; });
+        """,
+        select_id,
+    )
+    return [(value, text) for value, text in options or []]
 
 
 def _check_still_loaded(driver: webdriver.Chrome, loaded: List[Tuple[int, str]], pool: str) -> None:
@@ -1734,14 +1793,16 @@ def _find_schedule_row_on_page(driver: webdriver.Chrome, schedule_number: str):
     return None
 
 
-def fill_edit_registration(driver: webdriver.Chrome, pool: str, plates: List[str], carrier: str) -> Dict[str, str]:
+def fill_edit_registration(
+    driver: webdriver.Chrome, pool: str, plates: List[str], carrier: str, pool_tax_id: str = ""
+) -> Dict[str, str]:
     """Compartimentação da alteração: placa e transportador vêm fixos da programação
     (texto, sem campo/combo), então só o Pool é selecionado e a placa é conferida.
     Se a tela tiver o campo de placa (como no cadastro), segue o fluxo do cadastro."""
     if _first_visible(driver, PLATE_INPUT_XPATH):
-        return fill_registration(driver, pool, plates, carrier)
+        return fill_registration(driver, pool, plates, carrier, pool_tax_id)
 
-    selected_pool = _select_pool(driver, pool)
+    selected_pool = _select_pool(driver, pool, pool_tax_id)
     report_step("Editando a programação: conferindo a placa")
     match = EDIT_PLATE_PATTERN.search(driver.find_element(By.TAG_NAME, "body").text)
     if not match:
