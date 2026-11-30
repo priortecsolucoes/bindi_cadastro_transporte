@@ -115,7 +115,7 @@ um pedido dividido em várias viagens é cadastrado viagem a viagem.
   (no-op sem reporter); o ProcessModule liga o reporter por viagem (`set_step_reporter`). O login é mostrado
   como etapa da 1ª viagem. Falha ao enviar uma etapa desliga o envio até a próxima viagem (timeout 10 s).
   **Progresso**: cada etapa leva um percentual (`report_step(texto, PROGRESS_*)`, constantes no VibraPortal;
-  compartimentos de 60 a 85% proporcional; migração 042 `progress`). O envio nunca recua (edição que vira
+  compartimentos de 60 a 85% proporcional; migração 045 do portal, `progress`). O envio nunca recua (edição que vira
   exclusão + cadastro repete etapas). No quadro: barra com caminhão animado (`RpaProgressBar.tsx`), cor de
   laranja a verde; o quadro recarrega a cada 8 s enquanto há viagem processando.
 ### Fila de edição (viagem já programada e alterada no portal)
@@ -287,6 +287,9 @@ Consulta (edição)    rótulos 'Data Programada' (2 inputs); Cliente = select2 
                      lixeira não era achada na linha (27/11): agora também por onclick
                      'confirmDialog', id no próprio <a>, data-original-title, fa-trash e id com
                      o prefixo da linha fora do <tr>; sem lixeira, o log imprime o HTML da linha.
+                     Seletores tentados UM POR VEZ (`_delete_links`), nunca o lápis: XPath com '|'
+                     volta na ordem do documento e o onclick do lápis também cita 'confirmDialog'
+                     (em 30/11 o robô clicou no lápis em vez da lixeira).
                      Modal 'Alterar' e Pesquisa de Remessas da alteração não confirmados via DOM
 Alterar Compartim.   (confirmado via DOM) 'Placa: X' e Transportador em texto fixo; #comboPool;
                      carregado: td Ação > a[title='Excluir produto do compartimento'] (onclick

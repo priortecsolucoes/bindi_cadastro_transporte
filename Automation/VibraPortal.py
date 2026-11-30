@@ -1375,14 +1375,14 @@ QUERY_EMPTY_TEXT = "Nenhuma programação foi encontrada"
 # Coluna Agendamento da Consulta: "24/11/2026 15:00".
 QUERY_SCHEDULE_PATTERN = re.compile(r"(\d{2}/\d{2}/\d{4})\s+(\d{2}:\d{2})")
 # Lixeira da linha (confirmado via DOM): span#...:roleExcluirProgramacao > <a onclick=
-# "mojarra.ab(...'formConProg:confirmDialog'...openDialogModal)"> > button[title='Excluir Programação'].
-# Também pelo onclick do <a> (abre o confirmDialog), pelo próprio <a> com o id, pelo
-# data-original-title (o tooltip do Bootstrap tira o title) e pelo ícone fa-trash.
-DELETE_SCHEDULE_XPATH = (
-    ".//a[contains(@onclick,'confirmDialog')]"
-    " | .//*[contains(@id,'ExcluirProgramacao')]/descendant-or-self::a"
-    " | .//*[contains(@title,'Excluir Programa') or contains(@data-original-title,'Excluir Programa')"
-    " or contains(@class,'fa-trash')]/ancestor::a[1]"
+# "mojarra.ab(...'formConProg:confirmDialog'...openDialogModal)"> > button.btn-danger[title='Excluir
+# Programação'] > i.fa-trash. Tentados UM POR VEZ, nesta ordem: um XPath com '|' devolve na ordem
+# do documento, e o lápis (antes da lixeira na linha) também casava com o onclick 'confirmDialog'.
+DELETE_SCHEDULE_XPATHS = (
+    ".//*[contains(@id,'ExcluirProgramacao')]/descendant-or-self::a",
+    ".//*[contains(@title,'Excluir Programa') or contains(@data-original-title,'Excluir Programa')]/ancestor-or-self::a[1]",
+    ".//*[contains(@class,'fa-trash')]/ancestor::a[1]",
+    ".//a[contains(@onclick,'confirmDialog') and not(contains(@onclick,'Alterar'))]",
 )
 # Sem <a> em volta: o próprio botão vermelho da linha.
 DELETE_SCHEDULE_BUTTON_XPATH = (
@@ -1724,11 +1724,7 @@ def delete_schedule(driver: webdriver.Chrome, schedule_number: str) -> None:
         raise RuntimeError(
             f"Programação {schedule_number} sumiu da Consulta antes da exclusão. {_page_summary(driver)}"
         )
-    trash_links = (
-        row.find_elements(By.XPATH, DELETE_SCHEDULE_XPATH)
-        or _row_elements_outside_tr(driver, row, "ExcluirProgramacao")
-        or row.find_elements(By.XPATH, DELETE_SCHEDULE_BUTTON_XPATH)
-    )
+    trash_links = _delete_links(driver, row)
     if not trash_links:
         # O detalhe técnico é cortado no log do ProcessModule: o HTML da linha vai inteiro aqui.
         row_html = " ".join((row.get_attribute("outerHTML") or "").split())
@@ -1768,6 +1764,24 @@ def delete_schedule(driver: webdriver.Chrome, schedule_number: str) -> None:
     if errors:
         raise RegistrationError(f"A Vibra recusou a exclusão da programação {schedule_number}: {' | '.join(errors)}")
     print(f"[OK] Programação {schedule_number} excluída na Vibra.")
+
+
+def _delete_links(driver: webdriver.Chrome, row) -> list:
+    """Lixeira da linha, do seletor mais exato para o mais genérico, sem nunca devolver o
+    lápis de 'Alterar Programação' (que fica antes na mesma linha)."""
+    searches = [lambda xpath=xpath: row.find_elements(By.XPATH, xpath) for xpath in DELETE_SCHEDULE_XPATHS]
+    searches.append(lambda: _row_elements_outside_tr(driver, row, "ExcluirProgramacao"))
+    searches.append(lambda: row.find_elements(By.XPATH, DELETE_SCHEDULE_BUTTON_XPATH))
+    for search in searches:
+        links = [link for link in search() if not _is_edit_link(link)]
+        if links:
+            return links
+    return []
+
+
+def _is_edit_link(element) -> bool:
+    html = (element.get_attribute("outerHTML") or "").lower()
+    return "alterar" in html or "fa-pencil" in html
 
 
 def _row_elements_outside_tr(driver: webdriver.Chrome, row, id_part: str) -> list:
