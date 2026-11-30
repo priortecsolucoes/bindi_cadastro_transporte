@@ -114,6 +114,10 @@ um pedido dividido em várias viagens é cadastrado viagem a viagem.
   ("Agente RPA · Vibra: Carregando o compartimento C3..."). No VibraPortal é `report_step(texto)`
   (no-op sem reporter); o ProcessModule liga o reporter por viagem (`set_step_reporter`). O login é mostrado
   como etapa da 1ª viagem. Falha ao enviar uma etapa desliga o envio até a próxima viagem (timeout 10 s).
+  **Progresso**: cada etapa leva um percentual (`report_step(texto, PROGRESS_*)`, constantes no VibraPortal;
+  compartimentos de 60 a 85% proporcional; migração 042 `progress`). O envio nunca recua (edição que vira
+  exclusão + cadastro repete etapas). No quadro: barra com caminhão animado (`RpaProgressBar.tsx`), cor de
+  laranja a verde; o quadro recarrega a cada 8 s enquanto há viagem processando.
 ### Fila de edição (viagem já programada e alterada no portal)
 Origem: o protótipo `vibra_edicao.py` (standalone, lia do Postgres), integrado ao pipeline.
 No portal, reabrir + alterar + **liberar de novo** uma viagem que já tem nota de cadastro

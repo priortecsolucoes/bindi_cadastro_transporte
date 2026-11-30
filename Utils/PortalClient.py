@@ -218,16 +218,20 @@ def report_processing(
     step: Optional[str] = None,
     start: bool = False,
     timeout: int = REQUEST_TIMEOUT_SECONDS,
+    progress: Optional[int] = None,
 ) -> None:
     """POST /api/rpa/vibra/processando - liga (processing=True) ou desliga o selo
     PROCESSANDO da viagem no quadro. action = 'register' ou 'edit'; step = etapa atual
     ("Aguardando a tela de Compartimentação"...), mostrada embaixo do selo; start=True
-    marca o início da viagem (zera o tempo decorrido).
+    marca o início da viagem (zera o tempo decorrido); progress = percentual 0-100 da
+    barra do quadro.
     Levanta RuntimeError; quem chama só avisa (o selo não pode parar o cadastro)."""
     url = f"{base_url.rstrip('/')}/api/rpa/vibra/processando"
     payload = {"tripId": trip_id, "processing": processing, "action": action, "start": start}
     if step:
         payload["step"] = step[:200]
+    if progress is not None:
+        payload["progress"] = progress
     try:
         response = requests.post(url, headers=_headers(token), json=payload, timeout=timeout)
     except requests.RequestException as exc:

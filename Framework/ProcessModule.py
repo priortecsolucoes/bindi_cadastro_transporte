@@ -24,6 +24,8 @@ from typing import List
 from selenium.common.exceptions import WebDriverException
 
 from Automation.VibraPortal import (
+    PROGRESS_DELETE,
+    PROGRESS_EDIT_OPEN,
     PlateChangedError,
     RegistrationError,
     ScheduleNotFoundError,
@@ -191,6 +193,7 @@ def process_items(items: List[dict], config: BotConfig, log_module: LogModule) -
                 continue
 
             print(f"[OK] Programação da placa {item['plate']}: {status}.")
+            report_step("Concluído na Vibra - enviando o resultado ao painel", 100)
             if status in (STATUS_FINALIZED, STATUS_EDITED, STATUS_SCHEDULE_DELETED) and item.get("reportToPortal"):
                 if item.get("isDeletion"):
                     report = _report_deleted
@@ -269,7 +272,7 @@ def _edit_trip(driver, main_handle: str, config: BotConfig, item: dict, log_modu
         return _delete_and_recreate(driver, main_handle, config, item, log_module, change)
 
     print("[INFO] Data e horário mantidos - alterando só os compartimentos.")
-    report_step("Data, horário e placa mantidos - editando só os compartimentos")
+    report_step("Data, horário e placa mantidos - editando só os compartimentos", PROGRESS_EDIT_OPEN)
     open_schedule_for_edit(driver, old_number)
     first_pool = item["pools"][0]["pool"]
     # Placa e transportador ficam fixos na alteração: só confere a placa e seleciona o Pool.
@@ -415,7 +418,7 @@ def _delete_and_recreate(driver, main_handle: str, config: BotConfig, item: dict
     a próxima tentativa só cadastra - e cadastra a nova."""
     old_number = item["scheduleNumber"]
     print(f"[INFO] {change} - a alteração da Vibra não muda isso: excluindo a programação {old_number} e cadastrando outra.")
-    report_step(f"{change}: excluindo a programação {old_number} para cadastrar outra")
+    report_step(f"{change}: excluindo a programação {old_number} para cadastrar outra", PROGRESS_DELETE)
     delete_schedule(driver, old_number)
     _write_result(
         log_module, item, STATUS_SCHEDULE_DELETED,
@@ -429,7 +432,7 @@ def _recreate_schedule(
 ) -> tuple:
     """Cadastra a programação nova depois de excluir a antiga. Erro aqui deixa a
     viagem sem programação na Vibra - a mensagem diz isso ao usuário."""
-    report_step(f"Programação {old_number} excluída - cadastrando a nova")
+    report_step(f"Programação {old_number} excluída - cadastrando a nova", PROGRESS_DELETE)
     try:
         company, selected, _, detail, schedule_number, vibra_message, scheduled_time = _register_trip(
             driver, main_handle, config, item
@@ -472,7 +475,7 @@ def _set_processing(config: BotConfig, item: dict, processing: bool) -> None:
     try:
         report_processing(
             config.portal_api_url, config.portal_api_token, item["tripId"], processing, action,
-            step=first_step if processing else None, start=processing,
+            step=first_step if processing else None, start=processing, progress=0 if processing else None,
         )
     except Exception as exc:  # noqa: BLE001 - só o selo do quadro
         state = "processando" if processing else "fim do processamento"
@@ -484,16 +487,19 @@ def _set_processing(config: BotConfig, item: dict, processing: bool) -> None:
 
 def _step_sender(config: BotConfig, item: dict, action: str):
     """Envia cada etapa ao portal. Depois de uma falha para de enviar nesta viagem:
-    portal fora do ar não pode somar um timeout a cada etapa."""
-    state = {"enabled": True}
+    portal fora do ar não pode somar um timeout a cada etapa. O percentual nunca recua
+    (edição que vira exclusão + cadastro novo repete etapas do começo)."""
+    state = {"enabled": True, "progress": 0}
 
-    def send(text: str) -> None:
+    def send(text: str, progress=None) -> None:
         if not state["enabled"]:
             return
+        if progress is not None:
+            state["progress"] = max(state["progress"], min(int(progress), 100))
         try:
             report_processing(
                 config.portal_api_url, config.portal_api_token, item["tripId"], True, action,
-                step=text, timeout=STEP_REQUEST_TIMEOUT_SECONDS,
+                step=text, progress=state["progress"], timeout=STEP_REQUEST_TIMEOUT_SECONDS,
             )
         except Exception:
             state["enabled"] = False

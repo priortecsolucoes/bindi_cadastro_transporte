@@ -91,6 +91,29 @@ COMPANY_TRIGGER_WAIT_SECONDS = 10
 SHIPMENT_LIST_WAIT_SECONDS = 10
 
 
+# Percentual da barra de progresso do quadro, por etapa. A edição que vira exclusão +
+# cadastro novo volta a etapas anteriores: quem envia (ProcessModule) nunca deixa a barra recuar.
+PROGRESS_LOGIN_START = 2
+PROGRESS_LOGIN_SUBMIT = 5
+PROGRESS_LOGIN_MFA = 7
+PROGRESS_LOGGED_IN = 10
+PROGRESS_HOME = 12
+PROGRESS_COMPANY = 15
+PROGRESS_MENU = 20
+PROGRESS_SHIPMENT_SEARCH = 25
+PROGRESS_QUERY_SEARCH = 25
+PROGRESS_COMPARTMENT_SCREEN = 32
+PROGRESS_EDIT_OPEN = 35
+PROGRESS_DELETE = 40
+PROGRESS_POOL = 45
+PROGRESS_PLATE = 50
+PROGRESS_CARRIER = 55
+PROGRESS_UNLOAD = 57
+PROGRESS_LOAD_START = 60
+PROGRESS_LOAD_END = 85
+PROGRESS_SCHEDULE = 90
+PROGRESS_FINALIZE = 95
+
 # Etapa atual mostrada no quadro de viagens do portal (selo PROCESSANDO). O ProcessModule
 # liga o reporter para a viagem em andamento; sem reporter, report_step não faz nada.
 _step_reporter = None
@@ -101,11 +124,13 @@ def set_step_reporter(callback) -> None:
     _step_reporter = callback
 
 
-def report_step(text: str) -> None:
+def report_step(text: str, progress: Optional[int] = None) -> None:
+    """progress = percentual aproximado da viagem (0-100) para a barra do quadro; as
+    faixas estão nas constantes PROGRESS_* (cadastro e edição usam a mesma escala)."""
     if _step_reporter is None:
         return
     try:
-        _step_reporter(text)
+        _step_reporter(text, progress)
     except Exception as exc:  # noqa: BLE001 - a etapa é só informativa, não pode parar o cadastro
         print(f"[AVISO] Falha ao enviar a etapa '{text}' ao portal: {exc}")
 
@@ -159,7 +184,7 @@ def login(
     API, ou se o código não chegar, aguarda até mfa_wait_seconds para o usuário
     digitá-lo na janela do Chrome ou gravá-lo em MFA_CODE_FILE."""
     print("[INFO] Acessando o Canal de Negócios Vibra...")
-    report_step("Acessando o Canal de Negócios Vibra")
+    report_step("Acessando o Canal de Negócios Vibra", PROGRESS_LOGIN_START)
     driver.get(HOME_URL)
 
     try:
@@ -173,13 +198,13 @@ def login(
 
     if driver.find_elements(By.CSS_SELECTOR, MENU_SELECTOR):
         print("[OK] Sessão do SSO reaproveitada - login não foi necessário.")
-        report_step("Login feito (sessão reaproveitada)")
+        report_step("Login feito (sessão reaproveitada)", PROGRESS_LOGGED_IN)
         return
 
     # O ticket precisa ser emitido antes de enviar a senha, senão o e-mail do
     # código pode chegar antes e ser descartado como antigo.
     ticket = prepare_token(token_api_url, token_api_token) if token_api_url else None
-    report_step("Fazendo login na Vibra")
+    report_step("Fazendo login na Vibra", PROGRESS_LOGIN_SUBMIT)
 
     username_field = driver.find_element(By.ID, "username")
     username_field.clear()
@@ -204,12 +229,12 @@ def login(
             driver, token_api_url, token_api_token, ticket, token_timeout_seconds, timeout
         ):
             print("[OK] Login realizado com sucesso (código de 2FA lido do e-mail).")
-            report_step("Login feito")
+            report_step("Login feito", PROGRESS_LOGGED_IN)
             return
         _wait_manual_mfa_code(driver, mfa_wait_seconds)
 
     print("[OK] Login realizado com sucesso.")
-    report_step("Login feito")
+    report_step("Login feito", PROGRESS_LOGGED_IN)
 
 
 def _submit_mfa_code_from_api(
@@ -223,7 +248,7 @@ def _submit_mfa_code_from_api(
     """Busca o código na Vibra Token API e o envia. Devolve False (para cair no
     modo manual) se o código não chegar ou não for aceito."""
     print(f"[INFO] Autenticação em 2 fatores: aguardando o código na Vibra Token API (até {token_timeout_seconds}s)...")
-    report_step("Aguardando o código de verificação (2FA) do e-mail")
+    report_step("Aguardando o código de verificação (2FA) do e-mail", PROGRESS_LOGIN_MFA)
     try:
         code = fetch_token(token_api_url, token_api_token, ticket, token_timeout_seconds)
     except RuntimeError as exc:
@@ -312,7 +337,7 @@ def go_home(driver: webdriver.Chrome, main_handle: str) -> None:
             driver.switch_to.window(handle)
             driver.close()
     driver.switch_to.window(main_handle)
-    report_step("Abrindo a página inicial da Vibra")
+    report_step("Abrindo a página inicial da Vibra", PROGRESS_HOME)
     driver.get(HOME_URL)
     try:
         WebDriverWait(driver, DEFAULT_TIMEOUT).until(EC.presence_of_element_located((By.CSS_SELECTOR, MENU_SELECTOR)))
@@ -342,7 +367,7 @@ def select_company(driver: webdriver.Chrome, company_name: str) -> str:
     O diálogo de troca pode mostrar só o nome, sem o código ("10076 - "), então
     compara também sem ele. Devolve a unidade ativa."""
     names = list(dict.fromkeys([company_name.strip(), company_name.split(" - ", 1)[-1].strip()]))
-    report_step(f"Selecionando a unidade {names[-1]}")
+    report_step(f"Selecionando a unidade {names[-1]}", PROGRESS_COMPANY)
     current = read_current_company(driver)
     if _matching_company([current], names):
         print(f"[INFO] Unidade ativa na Vibra: {current}")
@@ -444,7 +469,7 @@ def open_fob_registration(driver: webdriver.Chrome) -> None:
     _navigate_fob_menu(driver, "Cadastrar")
 
     print("[INFO] Pesquisa de Remessas > Pesquisar")
-    report_step("Aguardando a tela Pesquisa de Remessas")
+    report_step("Aguardando a tela Pesquisa de Remessas", PROGRESS_SHIPMENT_SEARCH)
     try:
         WebDriverWait(driver, SLOW_SCREEN_TIMEOUT, ignored_exceptions=SLOW_SCREEN_IGNORED_ERRORS).until(
             EC.presence_of_element_located((By.ID, "forumlarioPesquisa:comboBase"))
@@ -460,7 +485,7 @@ def open_fob_registration(driver: webdriver.Chrome) -> None:
 def _navigate_fob_menu(driver: webdriver.Chrome, leaf_title: str) -> None:
     """Menu lateral > Programação > Programação FOB > leaf_title ('Cadastrar' ou 'Consultar')."""
     print(f"[INFO] Menu > Programação > Programação FOB > {leaf_title}")
-    report_step(f"Abrindo Programação FOB > {leaf_title}")
+    report_step(f"Abrindo Programação FOB > {leaf_title}", PROGRESS_MENU)
     # O menu recolhe sozinho se o hover "escapar" (animação, re-render do Angular):
     # cada passo confere o menu e a navegação inteira é refeita se ele fechar no meio.
     for attempt in range(1, MENU_NAV_ATTEMPTS + 1):
@@ -506,7 +531,7 @@ def _search_shipments_and_wait_compartments(driver: webdriver.Chrome) -> None:
         print("[INFO] 'Pesquisar' clicado; a Vibra ainda está carregando a próxima tela.")
 
     print("[INFO] Aguardando a tela de Compartimentação (pode demorar)...")
-    report_step("Pesquisando remessas - aguardando a tela de Compartimentação (pode demorar)")
+    report_step("Pesquisando remessas - aguardando a tela de Compartimentação (pode demorar)", PROGRESS_COMPARTMENT_SCREEN)
     try:
         WebDriverWait(
             driver, SLOW_SCREEN_TIMEOUT, poll_frequency=1, ignored_exceptions=SLOW_SCREEN_IGNORED_ERRORS
@@ -536,7 +561,7 @@ def fill_registration(
             accepted_plate = plate
             break
         refusals.append(f"{plate} (Vibra: {' | '.join(plate_errors)})")
-        report_step(f"Vibra recusou a placa {plate} - tentando a próxima")
+        report_step(f"Vibra recusou a placa {plate} - tentando a próxima", PROGRESS_PLATE)
         print(f"[AVISO] A Vibra recusou a placa {plate}: {' | '.join(plate_errors)}")
     if not accepted_plate:
         raise RegistrationError(
@@ -546,7 +571,7 @@ def fill_registration(
         )
 
     print(f"[INFO] Transportador: {carrier}")
-    report_step(f"Selecionando o transportador {carrier}")
+    report_step(f"Selecionando o transportador {carrier}", PROGRESS_CARRIER)
     selected_carrier = _select_select2(driver, "cmbTranspp", carrier)
     _wait_page_ready(driver)
 
@@ -556,7 +581,7 @@ def fill_registration(
 def _search_plate(driver: webdriver.Chrome, plate: str) -> List[str]:
     """Placa + Buscar. Devolve os alertas de erro da Vibra (vazio = placa aceita)."""
     print(f"[INFO] Placa: {plate}")
-    report_step(f"Buscando a placa {plate}")
+    report_step(f"Buscando a placa {plate}", PROGRESS_PLATE)
     _fill_plate(driver, plate)
     # Alerta antigo na tela (inclusive da placa anterior) seria lido como resposta desta.
     _remove_error_messages(driver)
@@ -639,7 +664,7 @@ def load_compartments(
     summary: List[str] = []
     selected_pools: Dict[str, str] = {}
     loaded: List[Tuple[int, str]] = []
-    for pool, order_number, product_name, compartment_number, capacity_m3 in allocations:
+    for done, (pool, order_number, product_name, compartment_number, capacity_m3) in enumerate(allocations):
         if pool != current_pool:
             selected_pools[pool] = _select_pool(driver, pool, tax_ids.get(pool, ""))
             _check_still_loaded(driver, loaded, pool)
@@ -656,7 +681,11 @@ def load_compartments(
             continue
         _check_vehicle_row_free(vehicle_row, compartment_number, capacity_m3)
 
-        report_step(f"Carregando o compartimento C{compartment_number}: {product_name} (ordem {order_number})")
+        report_step(
+            f"Carregando o compartimento C{compartment_number} ({done + 1} de {len(allocations)}): "
+            f"{product_name} (ordem {order_number})",
+            PROGRESS_LOAD_START + (PROGRESS_LOAD_END - PROGRESS_LOAD_START) * done // len(allocations),
+        )
         shipment_row, shipment_product = _find_shipment_row(driver, order_number, product_name)
         _load_shipment_into_compartment(driver, shipment_row, compartment_number)
 
@@ -671,7 +700,7 @@ def load_compartments(
         loaded.append((compartment_number, order_number))
 
     print("[INFO] Carregamento do Veículo > Continuar")
-    report_step("Compartimentos carregados - indo para o Agendamento")
+    report_step("Compartimentos carregados - indo para o Agendamento", PROGRESS_LOAD_END)
     try:
         continue_button = WebDriverWait(driver, DEFAULT_TIMEOUT).until(
             lambda d: _first_visible(d, CONTINUE_BUTTON_XPATH)
@@ -688,7 +717,7 @@ def _select_pool(driver: webdriver.Chrome, pool: str, tax_id: str = "") -> str:
     DO JARDIM LTDA (POSTO JARDIM)") ou, sem CNPJ igual, pelas palavras inteiras do nome.
     Não por trecho de texto: o posto "Rd" casava com "JARDIM"."""
     print(f"[INFO] Pool: {pool}" + (f" (CNPJ {tax_id})" if tax_id else ""))
-    report_step(f"Selecionando o posto {pool} no Pool")
+    report_step(f"Selecionando o posto {pool} no Pool", PROGRESS_POOL)
     not_found = POOL_NOT_FOUND_MESSAGE.format(pool=pool)
     try:
         options = WebDriverWait(driver, DEFAULT_TIMEOUT).until(lambda d: _combo_options(d, POOL_SELECT_ID) or False)
@@ -802,7 +831,7 @@ def schedule_and_finalize(
     year, month, day = load_date.split("-")
     wanted_text = f"{day}/{month}/{year} - {load_time}"
     print(f"[INFO] Agendamento: data e hora do carregamento {wanted_text}")
-    report_step(f"Agendamento: escolhendo data e horário {wanted_text}")
+    report_step(f"Agendamento: escolhendo data e horário {wanted_text}", PROGRESS_SCHEDULE)
 
     try:
         WebDriverWait(driver, SLOW_SCREEN_TIMEOUT, ignored_exceptions=SLOW_SCREEN_IGNORED_ERRORS).until(
@@ -875,7 +904,7 @@ def _finalize_and_read_protocol(
     if not (edit and _schedule_number(driver)):
         finalize_button = _finalize_button(driver, edit)
         print(f"[INFO] Agendamento > {(finalize_button.text or finalize_button.get_attribute('value') or 'Finalizar').strip()}")
-        report_step("Finalizando - aguardando a confirmação da Vibra")
+        report_step("Finalizando - aguardando a confirmação da Vibra", PROGRESS_FINALIZE)
         try:
             finalize_button.click()
         except ReadTimeoutError:
@@ -1482,7 +1511,8 @@ def find_schedule(
                 window_end = min(window_start + timedelta(days=MAX_QUERY_RANGE_DAYS - 1), date_to)
                 report_step(
                     f"Procurando a programação {schedule_number} na Consulta ({client_label}, "
-                    f"{window_start:%d/%m} a {window_end:%d/%m})"
+                    f"{window_start:%d/%m} a {window_end:%d/%m})",
+                    PROGRESS_QUERY_SEARCH,
                 )
                 search_schedules(driver, window_start, window_end, base, client)
                 row = _find_schedule_row(driver, schedule_number)
@@ -1653,7 +1683,7 @@ def open_schedule_for_edit(driver: webdriver.Chrome, schedule_number: str) -> No
             f"A Vibra não permite alterar a programação {schedule_number} (sem o botão 'Alterar Programação' "
             "na Consulta - pode já estar em carregamento ou cancelada). Altere manualmente na Vibra."
         )
-    report_step(f"Abrindo a alteração da programação {schedule_number}")
+    report_step(f"Abrindo a alteração da programação {schedule_number}", PROGRESS_EDIT_OPEN)
     _scroll_and_click(driver, pencils[0])
     _wait_ajax_idle(driver)
 
@@ -1680,7 +1710,7 @@ def open_schedule_for_edit(driver: webdriver.Chrome, schedule_number: str) -> No
         _install_ajax_monitor(driver)
         return
     print("[INFO] Pesquisa de Remessas > Pesquisar")
-    report_step("Aguardando a tela Pesquisa de Remessas da alteração")
+    report_step("Aguardando a tela Pesquisa de Remessas da alteração", PROGRESS_COMPARTMENT_SCREEN)
     _wait_page_ready(driver)
     _search_shipments_and_wait_compartments(driver)
 
@@ -1709,7 +1739,7 @@ def delete_schedule(driver: webdriver.Chrome, schedule_number: str) -> None:
             f"linha da Consulta: '{' '.join(row.text.split())}'",
         )
     print(f"[INFO] Consulta > Excluir Programação {schedule_number}")
-    report_step(f"Excluindo a programação {schedule_number} na Vibra")
+    report_step(f"Excluindo a programação {schedule_number} na Vibra", PROGRESS_DELETE)
     _scroll_and_click(driver, trash_links[0])
     _wait_ajax_idle(driver)
     try:
@@ -1803,7 +1833,7 @@ def fill_edit_registration(
         return fill_registration(driver, pool, plates, carrier, pool_tax_id)
 
     selected_pool = _select_pool(driver, pool, pool_tax_id)
-    report_step("Editando a programação: conferindo a placa")
+    report_step("Editando a programação: conferindo a placa", PROGRESS_PLATE)
     match = EDIT_PLATE_PATTERN.search(driver.find_element(By.TAG_NAME, "body").text)
     if not match:
         raise RuntimeError(f"Placa da programação não encontrada na tela de Alterar Programação. {_page_summary(driver)}")
@@ -1841,7 +1871,7 @@ def unload_mismatched_compartments(driver: webdriver.Chrome, orders: List[dict])
             f"a viagem agora põe a ordem {wanted[0]} ({wanted[1]}) nele" if wanted else "a viagem não usa mais esse compartimento"
         )
         print(f"[INFO] Compartimento {number}: carregado com a ordem {current_order}, mas {reason} - esvaziando.")
-        report_step(f"Editando a programação: esvaziando o compartimento C{number}")
+        report_step(f"Editando a programação: esvaziando o compartimento C{number}", PROGRESS_UNLOAD)
         unload_links = row.find_elements(By.XPATH, UNLOAD_COMPARTMENT_XPATH)
         if not unload_links:
             raise RegistrationError(
