@@ -275,6 +275,9 @@ Lista de Remessas    tr#tblRemessas:N:row: td Ação (button[data-toggle=modal],
 Modal compartimento  a[title='Carregar neste compartimento'] com o número (onclick mojarra)
 Carregamento Veículo tr#tblVeiculo:N:row: Ação, Compartimento, Capacidade (select), Data Limite,
                      Produto, Ordem; botão a.btn-primary 'Continuar'
+Popup após Continuar (opcional) div#modalErroTransportador 'Verifique o cadastro da placa' (placa não
+                     corresponde à transportadora): o robô clica em input[type=submit] 'Estou ciente e
+                     desejo continuar' (schedule_and_finalize, cadastro e edição) e imprime [AVISO]
 Agendamento          Bootstrap Datepicker inline #datepickid .datepicker-days: td.day
                      (old/new = outro mês, disabled = bloqueado; th.prev/th.next/
                      th.datepicker-switch 'Novembro 2026') - clicar sempre no dia;

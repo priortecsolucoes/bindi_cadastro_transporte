@@ -115,6 +115,9 @@ PROGRESS_LOAD_END = 85
 PROGRESS_SCHEDULE = 90
 PROGRESS_FINALIZE = 95
 
+# O SSO às vezes redesenha a tela de login (stale element): quantas vezes recomeçar.
+LOGIN_STALE_ATTEMPTS = 3
+
 # Etapa atual mostrada no quadro de viagens do portal (selo PROCESSANDO). O ProcessModule
 # liga o reporter para a viagem em andamento; sem reporter, report_step não faz nada.
 _step_reporter = None
@@ -207,17 +210,11 @@ def login(
     ticket = prepare_token(token_api_url, token_api_token) if token_api_url else None
     report_step("Fazendo login na Vibra", PROGRESS_LOGIN_SUBMIT)
 
-    username_field = driver.find_element(By.ID, "username")
-    username_field.clear()
-    username_field.send_keys(username)
-    password_field = driver.find_element(By.ID, "password")
-    password_field.clear()
-    password_field.send_keys(password)
-    driver.find_element(By.ID, "loginBt").click()
+    _submit_credentials(driver, username, password)
 
     try:
-        WebDriverWait(driver, timeout).until(
-            lambda d: d.find_elements(By.CSS_SELECTOR, MENU_SELECTOR) or _is_mfa_screen(d)
+        screen = WebDriverWait(driver, timeout).until(
+            lambda d: "mfa" if _is_mfa_screen(d) else "menu" if d.find_elements(By.CSS_SELECTOR, MENU_SELECTOR) else False
         )
     except TimeoutException as exc:
         raise RuntimeError(
@@ -225,7 +222,7 @@ def login(
             f"Verifique usuário/senha. {_page_summary(driver)}"
         ) from exc
 
-    if _is_mfa_screen(driver):
+    if screen == "mfa":
         if token_api_url and _submit_mfa_code_from_api(
             driver, token_api_url, token_api_token, ticket, token_timeout_seconds, timeout
         ):
@@ -236,6 +233,46 @@ def login(
 
     print("[OK] Login realizado com sucesso.")
     report_step("Login feito", PROGRESS_LOGGED_IN)
+
+
+def _submit_credentials(driver: webdriver.Chrome, username: str, password: str) -> None:
+    """O SSO pode redesenhar o formulário (ou redirecionar de novo) no meio do
+    preenchimento: recomeça com os campos novos."""
+    for attempt in range(1, LOGIN_STALE_ATTEMPTS + 1):
+        try:
+            for field_id, value in (("username", username), ("password", password)):
+                field = WebDriverWait(driver, DEFAULT_TIMEOUT).until(EC.element_to_be_clickable((By.ID, field_id)))
+                field.clear()
+                field.send_keys(value)
+            login_button = WebDriverWait(driver, DEFAULT_TIMEOUT).until(
+                EC.presence_of_element_located((By.ID, "loginBt"))
+            )
+        except TimeoutException as exc:
+            raise RuntimeError(
+                f"Formulário de login da Vibra não ficou disponível em {DEFAULT_TIMEOUT}s. {_page_summary(driver)}"
+            ) from exc
+        except StaleElementReferenceException as exc:
+            if attempt == LOGIN_STALE_ATTEMPTS:
+                raise RuntimeError(
+                    f"A tela de login da Vibra foi redesenhada em {attempt} tentativas seguidas de preenchimento. "
+                    f"{_page_summary(driver)}"
+                ) from exc
+            print(f"[AVISO] Tela de login redesenhada durante o preenchimento - tentativa {attempt + 1}.")
+            time.sleep(1)
+            continue
+        try:
+            login_button.click()
+            return
+        except StaleElementReferenceException as exc:
+            time.sleep(1)
+            # Formulário sumiu: o envio já aconteceu; reenviar dispararia outro e-mail de 2FA.
+            if not driver.find_elements(By.ID, "loginBt"):
+                return
+            if attempt == LOGIN_STALE_ATTEMPTS:
+                raise RuntimeError(
+                    f"Botão de login da Vibra redesenhado em {attempt} tentativas seguidas. {_page_summary(driver)}"
+                ) from exc
+            print(f"[AVISO] Botão de login redesenhado antes do clique - tentativa {attempt + 1}.")
 
 
 def _submit_mfa_code_from_api(
@@ -295,17 +332,27 @@ def _try_mfa_code_file(driver: webdriver.Chrome) -> bool:
 
 
 def _submit_mfa_code(driver: webdriver.Chrome, code: str) -> bool:
-    # Seletor do campo de código não confirmado via DOM - usa o primeiro input visível da tela.
-    inputs = [
-        field for field in driver.find_elements(By.CSS_SELECTOR, "form input:not([type=hidden])")
-        if field.is_displayed() and field.is_enabled()
-    ]
-    if not inputs:
-        print("[ERRO] Campo do código de 2FA não encontrado na tela.")
-        return False
-    inputs[0].clear()
-    inputs[0].send_keys(code, Keys.ENTER)
-    return True
+    for attempt in range(1, LOGIN_STALE_ATTEMPTS + 1):
+        try:
+            # Seletor do campo de código não confirmado via DOM - usa o primeiro input visível da tela.
+            inputs = [
+                field for field in driver.find_elements(By.CSS_SELECTOR, "form input:not([type=hidden])")
+                if field.is_displayed() and field.is_enabled()
+            ]
+            if not inputs:
+                # Depois de um stale, sem campo = a tela já avançou; quem chama confere o menu.
+                if attempt > 1:
+                    return True
+                print("[ERRO] Campo do código de 2FA não encontrado na tela.")
+                return False
+            inputs[0].clear()
+            inputs[0].send_keys(code, Keys.ENTER)
+            return True
+        except StaleElementReferenceException:
+            print(f"[AVISO] Tela do código de 2FA redesenhada durante o preenchimento (tentativa {attempt}).")
+            time.sleep(1)
+    print(f"[ERRO] Campo do código de 2FA redesenhado em {LOGIN_STALE_ATTEMPTS} tentativas seguidas.")
+    return False
 
 
 def _page_summary(driver: webdriver.Chrome) -> str:
@@ -324,7 +371,11 @@ def _page_summary(driver: webdriver.Chrome) -> str:
 
 
 def _is_mfa_screen(driver: webdriver.Chrome) -> bool:
-    return "Autenticação em 2 fatores" in driver.find_element(By.TAG_NAME, "body").text
+    try:
+        return "Autenticação em 2 fatores" in driver.find_element(By.TAG_NAME, "body").text
+    except StaleElementReferenceException:
+        # Página trocando (logo após enviar o login): ainda não dá para saber; a espera consulta de novo.
+        return False
 
 
 # --------------------------------------------------------------------------
@@ -624,6 +675,11 @@ CONTINUE_BUTTON_XPATH = (
     "//*[self::a or self::button][normalize-space()='Continuar']"
     " | //input[(@type='submit' or @type='button') and @value='Continuar']"
 )
+# Popup opcional depois do 'Continuar' (confirmado via DOM): "Verifique o cadastro da placa" - a placa
+# não corresponde à transportadora selecionada. O name do botão (j_idt481) é gerado pelo JSF e muda.
+CARRIER_WARNING_CONTINUE_XPATH = (
+    "//div[@id='modalErroTransportador']//input[@type='submit' and contains(@value,'Estou ciente')]"
+)
 POOL_SELECT_ID = "comboPool"
 POOL_NOT_FOUND_MESSAGE = (
     "Posto '{pool}' não encontrado no Pool da Programação FOB da Vibra (unidade VIBRA_UNIDADE). Confira o "
@@ -834,10 +890,29 @@ def schedule_and_finalize(
     print(f"[INFO] Agendamento: data e hora do carregamento {wanted_text}")
     report_step(f"Agendamento: escolhendo data e horário {wanted_text}", PROGRESS_SCHEDULE)
 
+    warning_accepted = False
+
+    def schedule_screen_loaded(d):
+        nonlocal warning_accepted
+        if not warning_accepted:
+            accept_button = _first_visible(d, CARRIER_WARNING_CONTINUE_XPATH)
+            if accept_button:
+                # Antes do clique: se a resposta demorar (ReadTimeoutError), não envia o formulário de novo.
+                warning_accepted = True
+                print(
+                    "[AVISO] Vibra: o cadastro da placa não corresponde à transportadora selecionada - "
+                    "clicando em 'Estou ciente e desejo continuar'."
+                )
+                # Via JS: durante a animação do modal o clique normal pode cair fora do botão.
+                d.execute_script("arguments[0].click();", accept_button)
+                return False
+        return d.find_elements(By.ID, SCHEDULE_TIME_SELECT_ID) or (
+            edit and (_schedule_number(d) or _first_visible(d, EDIT_FINALIZE_BUTTON_XPATH))
+        )
+
     try:
         WebDriverWait(driver, SLOW_SCREEN_TIMEOUT, ignored_exceptions=SLOW_SCREEN_IGNORED_ERRORS).until(
-            lambda d: d.find_elements(By.ID, SCHEDULE_TIME_SELECT_ID)
-            or (edit and (_schedule_number(d) or _first_visible(d, EDIT_FINALIZE_BUTTON_XPATH)))
+            schedule_screen_loaded
         )
     except TimeoutException as exc:
         raise RuntimeError(
