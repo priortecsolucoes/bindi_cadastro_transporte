@@ -29,5 +29,7 @@ ENV PYTHONUNBUFFERED=1
 ENV PROGRAMACOES_OUTPUT_PATH=/data/programacoes_vibra.csv
 ENV VIBRA_COOKIES_PATH=/data/vibra_cookies.json
 ENV CHROME_USER_DATA_DIR=/data/chrome_profile
+# Print + HTML da página em cada erro (apagados depois de SCREENSHOT_RETENTION_DAYS, padrão 15).
+ENV SCREENSHOTS_DIR=/data/screenshots
 
 CMD ["python", "main.py"]

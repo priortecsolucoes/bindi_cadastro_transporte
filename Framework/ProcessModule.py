@@ -18,7 +18,7 @@ refeita com os dados atuais da viagem; o resultado volta em
 POST /api/rpa/vibra/edicoes, com as mesmas regras de erro do cadastro."""
 
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import List, Optional
 
 from selenium.common.exceptions import WebDriverException
@@ -66,6 +66,9 @@ from Utils.DriverFactory import create_driver, load_cookies, save_cookies
 from Utils.PortalClient import report_deletion, report_edit, report_processing, report_registration
 
 DEFAULT_COOKIES_PATH = "vibra_cookies.json"
+# No Railway o Dockerfile aponta SCREENSHOTS_DIR para o Volume (/data/screenshots).
+DEFAULT_SCREENSHOTS_DIR = "screenshots"
+DEFAULT_SCREENSHOT_RETENTION_DAYS = 15
 MAX_TECHNICAL_ATTEMPTS = 3
 # Etapa do selo PROCESSANDO: curta, porque é chamada várias vezes por viagem.
 STEP_REQUEST_TIMEOUT_SECONDS = 10
@@ -105,6 +108,7 @@ def process_items(items: List[dict], config: BotConfig, log_module: LogModule) -
         print("[INFO] Nenhuma programação a registrar, editar ou excluir na Vibra - não abrindo o navegador.")
         return
 
+    _clean_old_screenshots()
     try:
         driver = create_driver(
             headless=config.headless,
@@ -142,7 +146,7 @@ def process_items(items: List[dict], config: BotConfig, log_module: LogModule) -
         except Exception as exc:  # noqa: BLE001 - sem login nenhuma programação roda; tenta no próximo ciclo
             if first_trip:
                 _set_processing(config, first_trip, False)
-            screenshot_path = _save_screenshot(driver, "erro_login.png")
+            screenshot_path = _save_screenshot(driver, "erro_login")
             raise RPAFrameworkException(
                 f"Login na Vibra falhou: {short_error(exc)} (screenshot: {screenshot_path}). "
                 f"{len(items)} programação(ões) ficam para o próximo ciclo."
@@ -186,8 +190,8 @@ def process_items(items: List[dict], config: BotConfig, log_module: LogModule) -
                 detail = f"Unidade Vibra: {company} | {detail}"
             except Exception as exc:  # noqa: BLE001 - erro por programação não pode parar o loop
                 kind = "exclusao" if item.get("isDeletion") else "edicao" if item.get("isEdit") else "programacao"
-                screenshot_name = f"erro_{kind}_{index}.png"
-                screenshot_path = _save_screenshot(driver, screenshot_name)
+                trip_part = f"_viagem{item['tripId']}" if item.get("tripId") else f"_{index}"
+                screenshot_path = _save_screenshot(driver, f"erro_{kind}{trip_part}")
                 retry_attempt = _handle_error(config, item, exc, screenshot_path, log_module)
                 _set_processing(config, item, False, retry=_retry_info(exc, retry_attempt))
                 continue
@@ -761,10 +765,45 @@ def short_error(exc: BaseException) -> str:
     return message if len(message) <= 400 else message[:400] + "..."
 
 
-def _save_screenshot(driver, path: str) -> str:
+def _screenshots_dir() -> str:
+    return os.path.abspath(os.environ.get("SCREENSHOTS_DIR", "").strip() or DEFAULT_SCREENSHOTS_DIR)
+
+
+def _save_screenshot(driver, name: str) -> str:
+    """Print + HTML da página no momento do erro, em SCREENSHOTS_DIR (no Railway, o
+    Volume /data/screenshots). O nome leva data e hora para um erro não sobrescrever
+    o outro. Devolve o caminho do .png ("-" se falhar)."""
+    folder = _screenshots_dir()
+    base = os.path.join(folder, f"{datetime.now():%Y%m%d_%H%M%S}_{name}")
     try:
-        driver.save_screenshot(path)
-        return path
+        os.makedirs(folder, exist_ok=True)
+        driver.save_screenshot(f"{base}.png")
     except Exception as exc:  # noqa: BLE001 - screenshot é diagnóstico, não pode mascarar o erro original
-        print(f"[AVISO] Falha ao salvar screenshot {path}: {exc}")
+        print(f"[AVISO] Falha ao salvar screenshot {base}.png: {exc}")
         return "-"
+    try:
+        with open(f"{base}.html", "w", encoding="utf-8") as html_file:
+            html_file.write(driver.page_source)
+    except Exception as exc:  # noqa: BLE001 - idem
+        print(f"[AVISO] Falha ao salvar o HTML da página em {base}.html: {exc}")
+    return f"{base}.png"
+
+
+def _clean_old_screenshots() -> None:
+    """Apaga prints/HTML com mais de SCREENSHOT_RETENTION_DAYS dias - o Volume é limitado."""
+    folder = _screenshots_dir()
+    if not os.path.isdir(folder):
+        return
+    raw_days = os.environ.get("SCREENSHOT_RETENTION_DAYS", "").strip()
+    days = int(raw_days) if raw_days.isdigit() else DEFAULT_SCREENSHOT_RETENTION_DAYS
+    limit = datetime.now().timestamp() - days * 86400
+    removed = 0
+    for entry in os.scandir(folder):
+        try:
+            if entry.is_file() and entry.name.endswith((".png", ".html")) and entry.stat().st_mtime < limit:
+                os.remove(entry.path)
+                removed += 1
+        except OSError as exc:
+            print(f"[AVISO] Não foi possível apagar o print antigo {entry.path}: {exc}")
+    if removed:
+        print(f"[INFO] {removed} print(s)/HTML de erro com mais de {days} dias apagado(s) de {folder}.")

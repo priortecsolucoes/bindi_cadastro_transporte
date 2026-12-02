@@ -764,6 +764,8 @@ def load_compartments(
         )
     except TimeoutException as exc:
         raise RuntimeError(f"Botão 'Continuar' do Carregamento do Veículo não apareceu em {DEFAULT_TIMEOUT}s.") from exc
+    # Alerta antigo na tela seria lido como resposta ao 'Continuar' (schedule_and_finalize).
+    _remove_error_messages(driver)
     _scroll_and_click(driver, continue_button)
     _wait_page_ready(driver)
     return summary, selected_pools
@@ -857,6 +859,7 @@ CALENDAR_MONTH_NAMES = [
     "JANEIRO", "FEVEREIRO", "MARCO", "ABRIL", "MAIO", "JUNHO",
     "JULHO", "AGOSTO", "SETEMBRO", "OUTUBRO", "NOVEMBRO", "DEZEMBRO",
 ]
+NO_TIMES_PATTERN = re.compile(r"N[ãa]o h[áa] hor[áa]rios dispon[íi]veis", re.IGNORECASE)
 # Horário planejado indisponível: aceita o livre mais próximo até esta diferença.
 MAX_SCHEDULE_TIME_DIFF_MINUTES = 60
 SEARCH_TIMES_XPATH ="//a[normalize-space()='Pesquisar Horários']"
@@ -906,22 +909,51 @@ def schedule_and_finalize(
                 # Via JS: durante a animação do modal o clique normal pode cair fora do botão.
                 d.execute_script("arguments[0].click();", accept_button)
                 return False
-        return d.find_elements(By.ID, SCHEDULE_TIME_SELECT_ID) or (
-            edit and (_schedule_number(d) or _first_visible(d, EDIT_FINALIZE_BUTTON_XPATH))
+        # O calendário marca o Agendamento: se a data padrão (hoje) não tem horário livre, a
+        # Vibra abre a tela SEM o combo de horários, com o aviso "Não há horários disponíveis
+        # para a data solicitada" - que não é sobre o dia da viagem (ainda não clicado).
+        loaded = (
+            d.find_elements(By.ID, SCHEDULE_TIME_SELECT_ID)
+            or d.find_elements(By.CSS_SELECTOR, CALENDAR_DAYS_SELECTOR)
+            or (edit and (_schedule_number(d) or _first_visible(d, EDIT_FINALIZE_BUTTON_XPATH)))
         )
+        if loaded:
+            return loaded
+        # Ainda na Compartimentação: aviso ou modal da Vibra que o robô não conhece
+        # seguraria a espera inteira (SLOW_SCREEN_TIMEOUT) sem dizer o motivo.
+        errors = [text for text in _visible_texts(d, ERROR_MESSAGE_SELECTORS) if not NO_TIMES_PATTERN.search(text)]
+        if errors:
+            raise RegistrationError(
+                f"A Vibra não avançou para o Agendamento depois de 'Continuar': {' | '.join(errors)}"
+            )
+        modals = [text for text in _unknown_modal_texts(d) if not NO_TIMES_PATTERN.search(text)]
+        if modals:
+            raise RuntimeError(
+                f"A Vibra abriu um aviso depois de 'Continuar' que o robô não conhece: {' | '.join(modals)}"
+            )
+        return False
 
     try:
         WebDriverWait(driver, SLOW_SCREEN_TIMEOUT, ignored_exceptions=SLOW_SCREEN_IGNORED_ERRORS).until(
             schedule_screen_loaded
         )
     except TimeoutException as exc:
+        # O detalhe técnico é cortado em 400 caracteres: o texto da tela vai inteiro no log.
+        print(f"[ERRO] Agendamento não abriu. {_page_summary(driver)}")
         raise RuntimeError(
             f"Tela de Agendamento não carregou em {SLOW_SCREEN_TIMEOUT}s após 'Continuar'. URL atual: {driver.current_url}"
         ) from exc
     _wait_page_ready(driver)
     _install_ajax_monitor(driver)
+    # Modal do aviso da data padrão ("X Fechar") cobriria o calendário.
+    if _unknown_modal_texts(driver):
+        _close_open_modals(driver)
 
-    if edit and not driver.find_elements(By.ID, SCHEDULE_TIME_SELECT_ID):
+    if (
+        edit
+        and not driver.find_elements(By.ID, SCHEDULE_TIME_SELECT_ID)
+        and not driver.find_elements(By.CSS_SELECTOR, CALENDAR_DAYS_SELECTOR)
+    ):
         print("[INFO] Alteração sem tela de horários (data/horário mantidos) - concluindo.")
         return _finalize_and_read_protocol(driver, edit, "", load_time)
     if edit and _selected_schedule_text(driver) == wanted_text:
@@ -1078,6 +1110,22 @@ def _edit_success_text(driver: webdriver.Chrome) -> str:
 def _visible_texts(driver: webdriver.Chrome, css_selector: str) -> List[str]:
     return [el.text.strip() for el in driver.find_elements(By.CSS_SELECTOR, css_selector)
             if el.is_displayed() and el.text.strip()]
+
+
+def _unknown_modal_texts(driver: webdriver.Chrome) -> List[str]:
+    """Textos dos modais Bootstrap visíveis, menos o aviso de placa x transportadora
+    (tratado em schedule_and_finalize)."""
+    texts = driver.execute_script(
+        """
+        return Array.from(document.querySelectorAll('.modal')).filter(function (m) {
+            if (m.id === 'modalErroTransportador') return false;
+            var style = window.getComputedStyle(m);
+            return style.display !== 'none' && style.visibility !== 'hidden' && m.offsetHeight > 0;
+        }).map(function (m) { return (m.innerText || '').replace(/\\s+/g, ' ').trim(); })
+          .filter(Boolean);
+        """
+    )
+    return [text[:300] for text in texts or []]
 
 
 def _remove_error_messages(driver: webdriver.Chrome) -> None:

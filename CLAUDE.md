@@ -79,7 +79,9 @@ Transportador = `VIBRA_TRANSPORTADOR` (padrão `BINDI`). Overrides para testes: 
 ex. `planejados.example.json`) e `PROGRAMACOES_PATH` (CSV com colunas `pool`, `placa`, opcional
 `transportador` - sem pedidos, não carrega compartimentos).
 Saída: `programacoes_vibra.csv` (status `FINALIZADO`, `PREENCHIDO` - CSV sem pedidos -, `ERRO_PORTAL`
-- erro enviado ao portal - ou `ERRO` - erro técnico, tenta de novo) + `erro_programacao_N.png`.
+- erro enviado ao portal - ou `ERRO` - erro técnico, tenta de novo) + print e HTML da página em cada erro
+(`SCREENSHOTS_DIR`, padrão `screenshots/`; no Railway `/data/screenshots`): `AAAAMMDD_HHMMSS_erro_<tipo>_viagemN.png/.html`,
+apagados depois de `SCREENSHOT_RETENTION_DAYS` (15) dias. Baixar do Railway: `railway ssh` (ver abaixo).
 
 Retorno ao portal: `POST /api/rpa/vibra/programacoes` (`Utils/PortalClient.report_registration`;
 rota em `C:\Priortec\Bindi-PAINEL\app\api\rpa\vibra\programacoes\route.ts`), uma chamada por
@@ -410,3 +412,5 @@ User-Agent; o `DriverFactory` troca por `Chrome` em headless); 2FA só pela Vibr
 `VIBRA_COOKIES_PATH` e `CHROME_USER_DATA_DIR` para lá. Sem Volume, cada deploy/restart apaga o
 histórico de FINALIZADOS e as viagens seriam cadastradas de novo na Vibra.
 Variáveis no dashboard do Railway (as do `.env.example`), nunca no Dockerfile.
+Prints de erro no Volume: `railway ssh` > `ls /data/screenshots`; para baixar, `base64 -w0 <arquivo>` no
+container e decodificar localmente (o .html pode ser lido direto com `cat`).
