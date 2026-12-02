@@ -207,8 +207,10 @@ também será excluída.
 - `GET /api/rpa/vibra/exclusoes` → `{ deletions: [{ deletionRequestId, tripId, distributorReference,
   loadDate, tractorPlate, requestedAt }] }` (só `pending`).
 - `POST /api/rpa/vibra/exclusoes` (`Utils/PortalClient.report_deletion`): `{ deletionRequestId,
-  deleted, observation?, technicalDetail? }` → `done` / `error` (resultado fica só no pedido; a
-  viagem já não existe - **ainda não há tela no portal para os erros**, só o log do agente).
+  deleted, observation?, technicalDetail? }` → `done` / `error` (resultado fica só no pedido).
+- Andamento: `POST /api/rpa/vibra/processando` com `deletionRequestId` e `action: 'delete'` (migração 048 do
+  portal). O quadro excluído continua opaco na tela, com a barra do caminhão, até `done`; em `error` mostra o
+  motivo, "Tentar de novo" (volta a `pending`) e "Já excluí na distribuidora" (`done`).
 O agente processa a fila **depois das edições** (`ProcessModule._delete_trip_schedule`): Consultar >
 `find_schedule` (fatias de 5 dias em torno da data de carga) > `delete_schedule`. Programação não
 encontrada (`ScheduleNotFoundError`) = já não está na Vibra → `done` com observação. CSV: status

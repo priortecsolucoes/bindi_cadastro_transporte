@@ -460,8 +460,8 @@ def _change_label(change: str) -> str:
 
 
 def _shows_processing(item: dict) -> bool:
-    # A exclusão não tem viagem (já foi apagada no portal); mock/CSV não falam com o portal.
-    return not item.get("isDeletion") and bool(item.get("reportToPortal")) and bool(item.get("tripId"))
+    # Mock/CSV não falam com o portal.
+    return bool(item.get("reportToPortal")) and bool(item.get("tripId"))
 
 
 def _retry_info(exc: Exception, attempt: Optional[int]) -> Optional[dict]:
@@ -478,13 +478,17 @@ def _set_processing(config: BotConfig, item: dict, processing: bool, retry: Opti
     set_step_reporter(None)
     if not _shows_processing(item):
         return
-    action = "edit" if item.get("isEdit") else "register"
-    first_step = "Iniciando a alteração da programação" if item.get("isEdit") else "Iniciando o cadastro da programação"
+    if item.get("isDeletion"):
+        action, first_step = "delete", "Iniciando a exclusão da programação"
+    elif item.get("isEdit"):
+        action, first_step = "edit", "Iniciando a alteração da programação"
+    else:
+        action, first_step = "register", "Iniciando o cadastro da programação"
     try:
         report_processing(
             config.portal_api_url, config.portal_api_token, item["tripId"], processing, action,
             step=first_step if processing else None, start=processing, progress=0 if processing else None,
-            retry=retry,
+            retry=retry, deletion_request_id=item.get("deletionRequestId"),
         )
     except Exception as exc:  # noqa: BLE001 - só o selo do quadro
         state = "processando" if processing else "fim do processamento"
@@ -504,11 +508,15 @@ def _step_sender(config: BotConfig, item: dict, action: str):
         if not state["enabled"]:
             return
         if progress is not None:
+            # Na exclusão, excluir é a última etapa, não o meio do caminho.
+            if item.get("isDeletion") and progress < 100:
+                progress = min(95, progress * 95 // PROGRESS_DELETE)
             state["progress"] = max(state["progress"], min(int(progress), 100))
         try:
             report_processing(
                 config.portal_api_url, config.portal_api_token, item["tripId"], True, action,
                 step=text, progress=state["progress"], timeout=STEP_REQUEST_TIMEOUT_SECONDS,
+                deletion_request_id=item.get("deletionRequestId"),
             )
         except Exception:
             state["enabled"] = False

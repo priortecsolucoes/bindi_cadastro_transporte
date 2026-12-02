@@ -220,6 +220,7 @@ def report_processing(
     timeout: int = REQUEST_TIMEOUT_SECONDS,
     progress: Optional[int] = None,
     retry: Optional[dict] = None,
+    deletion_request_id: Optional[int] = None,
 ) -> None:
     """POST /api/rpa/vibra/processando - liga (processing=True) ou desliga o selo
     PROCESSANDO da viagem no quadro. action = 'register' ou 'edit'; step = etapa atual
@@ -227,10 +228,13 @@ def report_processing(
     marca o início da viagem (zera o tempo decorrido); progress = percentual 0-100 da
     barra do quadro; retry (com processing=False) = {message, attempt, maxAttempts} de um
     erro técnico que o agente tenta de novo no próximo ciclo: o quadro mostra a falha em
-    vez de só apagar o selo (migração 046 do portal).
+    vez de só apagar o selo (migração 046 do portal). deletion_request_id (action
+    'delete') = andamento da exclusão de um quadro já apagado no portal (migração 048).
     Levanta RuntimeError; quem chama só avisa (o selo não pode parar o cadastro)."""
     url = f"{base_url.rstrip('/')}/api/rpa/vibra/processando"
     payload = {"tripId": trip_id, "processing": processing, "action": action, "start": start}
+    if deletion_request_id is not None:
+        payload["deletionRequestId"] = deletion_request_id
     if step:
         payload["step"] = step[:200]
     if progress is not None:
