@@ -8,6 +8,7 @@ hardcoded fora deste módulo.
 import json
 import os
 import subprocess
+import tempfile
 from typing import Optional
 
 from selenium import webdriver
@@ -123,6 +124,20 @@ def _diagnose_chrome_binary(chrome_binary_path: Optional[str]) -> None:
         print(f"[AVISO] Saída do Chrome: {details[-1500:]}")
 
 
+def _clear_stale_profile_locks(user_data_dir: str) -> None:
+    """Remove os locks que um Chrome morto (redeploy/restart do container) deixa no perfil.
+    O perfil fica num volume persistente, mas o hostname muda a cada container: o Chrome
+    acha que o perfil está em uso por outro computador e sai na hora ('Chrome instance exited')."""
+    for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+        path = os.path.join(user_data_dir, name)
+        try:
+            if os.path.lexists(path):
+                os.remove(path)
+                print(f"[AVISO] Lock antigo do perfil do Chrome removido: {path}")
+        except OSError as exc:
+            print(f"[AVISO] Não foi possível remover {path}: {exc}")
+
+
 def create_driver(
     headless: bool = False,
     user_data_dir: Optional[str] = None,
@@ -208,6 +223,8 @@ def create_driver(
         options.add_argument(f"--user-agent={user_agent}")
 
     if user_data_dir:
+        os.makedirs(user_data_dir, exist_ok=True)
+        _clear_stale_profile_locks(user_data_dir)
         options.add_argument(f"--user-data-dir={user_data_dir}")
         if profile_directory:
             options.add_argument(f"--profile-directory={profile_directory}")
@@ -234,8 +251,21 @@ def create_driver(
     elif window_size:
         options.add_argument(f"--window-size={window_size}")
 
-    # Saída do chromedriver descartada pelo mesmo motivo; falhas dele chegam como exceção.
-    driver = webdriver.Chrome(options=options, service=ChromeService(log_output=subprocess.DEVNULL))
+    # Log do chromedriver vai para arquivo (e só é mostrado se a sessão falhar): sem ele o
+    # erro é só "Chrome instance exited", sem causa.
+    driver_log = os.path.join(tempfile.gettempdir(), "chromedriver.log")
+    try:
+        driver = webdriver.Chrome(
+            options=options,
+            service=ChromeService(log_output=driver_log, service_args=["--verbose"]),
+        )
+    except Exception:
+        try:
+            with open(driver_log, encoding="utf-8", errors="replace") as file:
+                print(f"[AVISO] Log do ChromeDriver (final):\n{file.read()[-2500:]}")
+        except OSError:
+            pass
+        raise
 
     try:
         driver.execute_cdp_cmd(
