@@ -408,6 +408,23 @@ def _vibra_system_error(driver: webdriver.Chrome) -> str:
         return ""
 
 
+def _clear_vibra_system_error(driver: webdriver.Chrome) -> None:
+    """Apaga o aviso genérico que já está na tela. A Consultar abre com ele às vezes e
+    funciona normalmente (08/12): só conta o aviso que aparecer DEPOIS do Pesquisar."""
+    try:
+        driver.execute_script(
+            """
+            var wanted = arguments[0].toLowerCase();
+            document.querySelectorAll('#formMsgs .alert, .alert-warning, .alert-danger').forEach(function (a) {
+                if ((a.textContent || '').toLowerCase().indexOf(wanted) >= 0) a.remove();
+            });
+            """,
+            VIBRA_SYSTEM_ERROR_TEXT,
+        )
+    except Exception as exc:  # noqa: BLE001 - só limpeza; a checagem depois do Pesquisar continua valendo
+        print(f"[AVISO] Não foi possível limpar o aviso de erro da Vibra antes de pesquisar: {type(exc).__name__}")
+
+
 def _raise_if_vibra_system_error(driver: webdriver.Chrome, screen: str) -> None:
     message = _vibra_system_error(driver)
     if message:
@@ -568,13 +585,13 @@ def open_fob_registration(driver: webdriver.Chrome) -> None:
     report_step("Aguardando a tela Pesquisa de Remessas", PROGRESS_SHIPMENT_SEARCH)
     try:
         WebDriverWait(driver, SLOW_SCREEN_TIMEOUT, ignored_exceptions=SLOW_SCREEN_IGNORED_ERRORS).until(
-            lambda d: d.find_elements(By.ID, "forumlarioPesquisa:comboBase") or _vibra_system_error(d)
+            EC.presence_of_element_located((By.ID, "forumlarioPesquisa:comboBase"))
         )
     except TimeoutException as exc:
+        _raise_if_vibra_system_error(driver, "Cadastrar - Pesquisa de Remessas")
         raise RuntimeError(
             f"Tela 'Pesquisa de Remessas' não carregou em {SLOW_SCREEN_TIMEOUT}s. URL atual: {driver.current_url}"
         ) from exc
-    _raise_if_vibra_system_error(driver, "Cadastrar - Pesquisa de Remessas")
     _wait_page_ready(driver)
     _search_shipments_and_wait_compartments(driver)
 
@@ -620,6 +637,7 @@ def _search_shipments_and_wait_compartments(driver: webdriver.Chrome) -> None:
             f"Botão 'Pesquisar' da Pesquisa de Remessas não apareceu em {SLOW_SCREEN_TIMEOUT}s. "
             f"URL atual: {driver.current_url}"
         ) from exc
+    _clear_vibra_system_error(driver)
     # O chromedriver só responde ao clique quando a próxima tela termina de carregar, que pode
     # passar do timeout HTTP do Selenium. O clique já foi feito; a espera abaixo continua.
     try:
@@ -1612,7 +1630,6 @@ def open_fob_query(driver: webdriver.Chrome) -> None:
             f"(botão '{QUERY_SEARCH_BUTTON_TEXT}' não apareceu). {_page_summary(driver)}"
         ) from exc
     _wait_ajax_idle(driver)
-    _raise_if_vibra_system_error(driver, "Consultar")
 
 
 def search_schedules(
@@ -1654,6 +1671,7 @@ def search_schedules(
                 raise VibraSystemError("Consultar (Base sem opções)", message) from exc
             raise
     selected_client = select_query_client(driver, client) if client else ""
+    _clear_vibra_system_error(driver)
     _click_by_text(driver, QUERY_SEARCH_BUTTON_TEXT)
     _wait_ajax_idle(driver, SLOW_SCREEN_TIMEOUT)
     # Sem isto a pesquisa com erro parece "programação não encontrada" - e na fila de

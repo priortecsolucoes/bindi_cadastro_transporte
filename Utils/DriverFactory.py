@@ -279,17 +279,48 @@ def create_driver(
 
 
 
+AKAMAI_COOKIE_NAMES = {"_abck", "sbsd", "sbsd_o"}
+AKAMAI_COOKIE_PREFIXES = ("bm_", "ak_bmsc", "akavpau")
+
+
+def _is_akamai_cookie(cookie: dict) -> bool:
+    name = cookie.get("name", "")
+    return name in AKAMAI_COOKIE_NAMES or name.startswith(AKAMAI_COOKIE_PREFIXES)
+
+
+def _delete_akamai_cookies(driver: webdriver.Chrome) -> int:
+    """Apaga do navegador os cookies do Akamai Bot Manager que vieram do perfil
+    (CHROME_USER_DATA_DIR). Um _abck marcado como robô faz a Vibra responder
+    'Access Denied' a todo ciclo (08/12 no Railway); sem ele o Akamai valida de novo,
+    como num visitante novo."""
+    cookies = driver.execute_cdp_cmd("Network.getAllCookies", {})["cookies"]
+    akamai = [c for c in cookies if _is_akamai_cookie(c)]
+    for cookie in akamai:
+        driver.execute_cdp_cmd(
+            "Network.deleteCookies",
+            {"name": cookie["name"], "domain": cookie["domain"], "path": cookie.get("path", "/")},
+        )
+    return len(akamai)
+
+
 def load_cookies(driver: webdriver.Chrome, path: str) -> None:
-    """Restaura os cookies salvos na execução anterior (todos os domínios, via CDP).
-    Os cookies do SSO são de sessão - o Chrome os descarta ao fechar, por isso
-    ficam num arquivo próprio em vez de depender do perfil."""
+    """Restaura os cookies salvos na execução anterior (todos os domínios, via CDP),
+    menos os do Akamai, que são apagados a cada ciclo. Os cookies do SSO são de sessão -
+    o Chrome os descarta ao fechar, por isso ficam num arquivo próprio em vez de
+    depender do perfil."""
+    try:
+        removed = _delete_akamai_cookies(driver)
+        if removed:
+            print(f"[INFO] {removed} cookie(s) do Akamai do perfil do Chrome apagado(s).")
+    except Exception as exc:  # noqa: BLE001 - segue; no pior caso a Vibra recusa e o ciclo falha com o motivo
+        print(f"[AVISO] Falha ao apagar os cookies do Akamai do perfil do Chrome: {exc}")
     if not os.path.isfile(path):
         return
     try:
         with open(path, encoding="utf-8") as file:
-            cookies = json.load(file)
+            cookies = [c for c in json.load(file) if not _is_akamai_cookie(c)]
         driver.execute_cdp_cmd("Network.setCookies", {"cookies": cookies})
-        print(f"[INFO] {len(cookies)} cookie(s) da sessão anterior restaurado(s) de {path}.")
+        print(f"[INFO] {len(cookies)} cookie(s) da sessão anterior restaurado(s) de {path} (sem os do Akamai).")
     except Exception as exc:  # noqa: BLE001 - sem cookies o login só volta a pedir 2FA
         print(f"[AVISO] Falha ao restaurar cookies de {path} (seguindo sem eles): {exc}")
 
@@ -298,6 +329,6 @@ def save_cookies(driver: webdriver.Chrome, path: str) -> None:
     try:
         cookies = driver.execute_cdp_cmd("Network.getAllCookies", {})["cookies"]
         with open(path, "w", encoding="utf-8") as file:
-            json.dump(cookies, file)
+            json.dump([c for c in cookies if not _is_akamai_cookie(c)], file)
     except Exception as exc:  # noqa: BLE001 - não pode mascarar o resultado da execução
         print(f"[AVISO] Falha ao salvar cookies em {path}: {exc}")

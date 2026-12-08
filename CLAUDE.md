@@ -311,9 +311,10 @@ Alterar Compartim.   (confirmado via DOM) 'Placa: X' e Transportador em texto fi
                      mojarra '@form') > button.btn-danger (lixeira); vazio: 'Vazio' + select de
                      capacidade; botão verde 'Continuar' (rolar até ele)
 Erro genérico Vibra  form#formMsgs div.alert-warning 'Ocorreu um erro no sistema. Por favor, tente mais
-                     tarde...' (confirmado via DOM em 08/12, na Consultar: Base vem vazia). `_raise_if_vibra_system_error`
-                     checa ao abrir Cadastrar/Consultar, na Base e depois de 'Pesquisar Programações' (senão a
-                     pesquisa parecia "não encontrada" e a exclusão contaria como feita) -> `VibraSystemError`
+                     tarde...' (confirmado via DOM em 08/12). A Consultar às vezes ABRE com ele e funciona normalmente
+                     (Base, Cliente e pesquisa ok): o aviso da abertura é apagado (`_clear_vibra_system_error`) antes de
+                     cada Pesquisar e só conta o que aparecer depois dele, na Base sem opções ou no timeout de uma tela
+                     (senão a pesquisa parecia "não encontrada" e a exclusão contaria como feita) -> `VibraSystemError`
                      (técnico: NOVA TENTATIVA; na 3ª seguida a mensagem ao portal traz o texto da Vibra -
                      `VIBRA_SYSTEM_ERROR_MESSAGE` no ProcessModule - em vez da "Falha técnica do agente")
 Protocolo            'Programação criada com sucesso!' + h2 'Número da Programação : 4041588304 -
@@ -414,6 +415,10 @@ Chrome do .deb oficial, instalado COM recommends - sem eles o chromedriver morre
 `SCHEDULE_INTERVAL_MINUTES`. `CHROME_HEADLESS=1` fixo na imagem (a Akamai da Vibra dá "Access Denied" para `HeadlessChrome` no
 User-Agent; o `DriverFactory` troca por `Chrome` em headless); 2FA só pela Vibra Token API
 (não há quem digite o código).
+Cookies do Akamai Bot Manager (`_abck`, `bm_*`, `ak_bmsc`, `sbsd`, `akavpau*`) são apagados a cada ciclo
+(`load_cookies` apaga os do perfil e não restaura os do arquivo; `save_cookies` não os grava): em 08/12 o
+Railway passou a receber "Access Denied" em todo ciclo, enquanto o mesmo headless local, sem cookies,
+abria a Vibra. Os cookies do SSO continuam sendo restaurados (sem eles seria 2FA a cada ciclo).
 **Volume obrigatório em `/data`**: o Dockerfile aponta `PROGRAMACOES_OUTPUT_PATH`,
 `VIBRA_COOKIES_PATH` e `CHROME_USER_DATA_DIR` para lá. Sem Volume, cada deploy/restart apaga o
 histórico de FINALIZADOS e as viagens seriam cadastradas de novo na Vibra.
