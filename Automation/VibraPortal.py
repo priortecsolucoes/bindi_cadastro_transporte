@@ -393,8 +393,12 @@ def _vibra_system_error(driver: webdriver.Chrome) -> str:
             var wanted = arguments[0].toLowerCase();
             var alerts = document.querySelectorAll('#formMsgs .alert, .alert-warning, .alert-danger');
             for (var i = 0; i < alerts.length; i++) {
-                var text = (alerts[i].innerText || '').replace(/\\u00d7/g, ' ').replace(/\\s+/g, ' ').trim();
-                if (alerts[i].offsetParent !== null && text.toLowerCase().indexOf(wanted) >= 0) return text;
+                if (alerts[i].offsetParent === null) continue;
+                // Sem o botão de fechar: o texto dele ('×' e o 'Fechar' só para leitor de tela) vinha junto.
+                var copy = alerts[i].cloneNode(true);
+                copy.querySelectorAll('button, .close, [data-dismiss], .sr-only').forEach(function (el) { el.remove(); });
+                var text = (copy.textContent || '').replace(/\\u00d7/g, ' ').replace(/\\s+/g, ' ').trim();
+                if (text.toLowerCase().indexOf(wanted) >= 0) return text;
             }
             return '';
             """,
