@@ -169,6 +169,16 @@ class ScheduleNotFoundError(RegistrationError):
     edição é erro para o usuário; na exclusão quer dizer que ela já não está lá."""
 
 
+class VibraSystemError(RuntimeError):
+    """A Vibra mostrou o aviso genérico 'Ocorreu um erro no sistema...'. Continua erro
+    técnico (tenta de novo nos próximos ciclos), mas vibra_message vai na mensagem ao
+    portal para o usuário ver que a falha é da Vibra."""
+
+    def __init__(self, screen: str, vibra_message: str):
+        super().__init__(f"A Vibra mostrou um erro na tela '{screen}': \"{vibra_message}\" (falha no sistema da Vibra).")
+        self.vibra_message = vibra_message
+
+
 # --------------------------------------------------------------------------
 # Login
 # --------------------------------------------------------------------------
@@ -397,7 +407,7 @@ def _vibra_system_error(driver: webdriver.Chrome) -> str:
 def _raise_if_vibra_system_error(driver: webdriver.Chrome, screen: str) -> None:
     message = _vibra_system_error(driver)
     if message:
-        raise RuntimeError(f"A Vibra mostrou um erro na tela '{screen}': \"{message}\" (falha no sistema da Vibra).")
+        raise VibraSystemError(screen, message)
 
 
 def _is_mfa_screen(driver: webdriver.Chrome) -> bool:
@@ -1637,10 +1647,7 @@ def search_schedules(
         except Exception as exc:  # noqa: BLE001 - com o erro da Vibra na tela, a Base vem vazia
             message = _vibra_system_error(driver)
             if message:
-                raise RuntimeError(
-                    f"A Vibra mostrou um erro na tela 'Consultar' (Base sem opções): \"{message}\" "
-                    "(falha no sistema da Vibra)."
-                ) from exc
+                raise VibraSystemError("Consultar (Base sem opções)", message) from exc
             raise
     selected_client = select_query_client(driver, client) if client else ""
     _click_by_text(driver, QUERY_SEARCH_BUTTON_TEXT)

@@ -29,6 +29,7 @@ from Automation.VibraPortal import (
     PlateChangedError,
     RegistrationError,
     ScheduleNotFoundError,
+    VibraSystemError,
     compartments_already_match,
     delete_schedule,
     fill_edit_registration,
@@ -85,6 +86,12 @@ TECHNICAL_EDIT_ERROR_MESSAGE = (
     "Falha técnica do agente ao alterar a Programação FOB {schedule_number} na Vibra ({attempts} tentativas "
     "seguidas). Altere manualmente na Vibra se for urgente e acione o suporte da automação (veja 'Detalhes "
     "técnicos'). Para o agente tentar de novo, use 'Tentar de novo' na viagem."
+)
+# Aviso genérico da própria Vibra ('Ocorreu um erro no sistema...'): a falha é do lado dela.
+VIBRA_SYSTEM_ERROR_MESSAGE = (
+    "A Vibra respondeu com erro ao {action} ({attempts} tentativas seguidas). Mensagem exibida pela Vibra: "
+    "\"{vibra_message}\" É uma instabilidade no sistema da Vibra, não no agente. {manual} Quando a Vibra voltar, "
+    "use 'Tentar de novo' na viagem para o agente tentar outra vez."
 )
 
 
@@ -568,6 +575,33 @@ def _write_result(log_module: LogModule, item: dict, status: str, selected: dict
         )
 
 
+def _vibra_system_error_in(exc: BaseException) -> Optional[VibraSystemError]:
+    """VibraSystemError na cadeia de causas: _recreate_schedule relança como RuntimeError."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, VibraSystemError):
+            return exc
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return None
+
+
+def _vibra_system_error_message(item: dict, attempts: int, vibra_message: str) -> str:
+    number = item.get("scheduleNumber") or ""
+    if item.get("isDeletion"):
+        action = f"excluir a Programação FOB {number}"
+        manual = "Exclua manualmente na Vibra se for urgente (e use 'Já excluí na distribuidora')."
+    elif item.get("isEdit"):
+        action = f"alterar a Programação FOB {number}"
+        manual = "Altere manualmente na Vibra se for urgente."
+    else:
+        action = "cadastrar a Programação FOB"
+        manual = "Cadastre manualmente na Vibra se for urgente."
+    return VIBRA_SYSTEM_ERROR_MESSAGE.format(
+        action=action, attempts=attempts, vibra_message=vibra_message.rstrip(), manual=manual
+    )
+
+
 def _handle_error(config: BotConfig, item: dict, exc: Exception, screenshot_path: str, log_module: LogModule) -> Optional[int]:
     """Erro de dados vai direto ao portal. Erro técnico fica para o próximo ciclo
     até MAX_TECHNICAL_ATTEMPTS seguidas; aí também vai, para não ficar em loop.
@@ -575,8 +609,11 @@ def _handle_error(config: BotConfig, item: dict, exc: Exception, screenshot_path
     erro já enviado ao portal)."""
     technical_detail = f"{short_error(exc)} (screenshot: {screenshot_path})"
     attempts = item.get("technicalErrors", 0) + 1
+    vibra_error = _vibra_system_error_in(exc)
     if isinstance(exc, RegistrationError):
         user_message = exc.user_message
+    elif attempts >= MAX_TECHNICAL_ATTEMPTS and vibra_error:
+        user_message = _vibra_system_error_message(item, attempts, vibra_error.vibra_message)
     elif attempts >= MAX_TECHNICAL_ATTEMPTS:
         if item.get("isDeletion"):
             user_message = TECHNICAL_DELETION_ERROR_MESSAGE.format(

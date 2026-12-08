@@ -313,7 +313,9 @@ Alterar Compartim.   (confirmado via DOM) 'Placa: X' e Transportador em texto fi
 Erro genérico Vibra  form#formMsgs div.alert-warning 'Ocorreu um erro no sistema. Por favor, tente mais
                      tarde...' (confirmado via DOM em 08/12, na Consultar: Base vem vazia). `_raise_if_vibra_system_error`
                      checa ao abrir Cadastrar/Consultar, na Base e depois de 'Pesquisar Programações' (senão a
-                     pesquisa parecia "não encontrada" e a exclusão contaria como feita) -> RuntimeError (técnico)
+                     pesquisa parecia "não encontrada" e a exclusão contaria como feita) -> `VibraSystemError`
+                     (técnico: NOVA TENTATIVA; na 3ª seguida a mensagem ao portal traz o texto da Vibra -
+                     `VIBRA_SYSTEM_ERROR_MESSAGE` no ProcessModule - em vez da "Falha técnica do agente")
 Protocolo            'Programação criada com sucesso!' + h2 'Número da Programação : 4041588304 -
                      19/11/2026 18:15' (vai no detail do CSV como 'Programação Vibra nº N')
 ```
