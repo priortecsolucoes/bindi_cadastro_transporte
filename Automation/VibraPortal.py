@@ -370,6 +370,36 @@ def _page_summary(driver: webdriver.Chrome) -> str:
     return summary
 
 
+VIBRA_SYSTEM_ERROR_TEXT = "Ocorreu um erro no sistema"
+
+
+def _vibra_system_error(driver: webdriver.Chrome) -> str:
+    """Texto do aviso genérico de falha da Vibra ('Ocorreu um erro no sistema. Por favor,
+    tente mais tarde...', div.alert-warning em form#formMsgs) se estiver visível; "" se não.
+    Com ele a tela carrega sem dados (combos vazios), e sem esta checagem o erro vira timeout."""
+    try:
+        return driver.execute_script(
+            """
+            var wanted = arguments[0].toLowerCase();
+            var alerts = document.querySelectorAll('#formMsgs .alert, .alert-warning, .alert-danger');
+            for (var i = 0; i < alerts.length; i++) {
+                var text = (alerts[i].innerText || '').replace(/\\u00d7/g, ' ').replace(/\\s+/g, ' ').trim();
+                if (alerts[i].offsetParent !== null && text.toLowerCase().indexOf(wanted) >= 0) return text;
+            }
+            return '';
+            """,
+            VIBRA_SYSTEM_ERROR_TEXT,
+        ) or ""
+    except Exception:  # noqa: BLE001 - checagem é diagnóstico, não pode esconder o erro original
+        return ""
+
+
+def _raise_if_vibra_system_error(driver: webdriver.Chrome, screen: str) -> None:
+    message = _vibra_system_error(driver)
+    if message:
+        raise RuntimeError(f"A Vibra mostrou um erro na tela '{screen}': \"{message}\" (falha no sistema da Vibra).")
+
+
 def _is_mfa_screen(driver: webdriver.Chrome) -> bool:
     try:
         return "Autenticação em 2 fatores" in driver.find_element(By.TAG_NAME, "body").text
@@ -524,12 +554,13 @@ def open_fob_registration(driver: webdriver.Chrome) -> None:
     report_step("Aguardando a tela Pesquisa de Remessas", PROGRESS_SHIPMENT_SEARCH)
     try:
         WebDriverWait(driver, SLOW_SCREEN_TIMEOUT, ignored_exceptions=SLOW_SCREEN_IGNORED_ERRORS).until(
-            EC.presence_of_element_located((By.ID, "forumlarioPesquisa:comboBase"))
+            lambda d: d.find_elements(By.ID, "forumlarioPesquisa:comboBase") or _vibra_system_error(d)
         )
     except TimeoutException as exc:
         raise RuntimeError(
             f"Tela 'Pesquisa de Remessas' não carregou em {SLOW_SCREEN_TIMEOUT}s. URL atual: {driver.current_url}"
         ) from exc
+    _raise_if_vibra_system_error(driver, "Cadastrar - Pesquisa de Remessas")
     _wait_page_ready(driver)
     _search_shipments_and_wait_compartments(driver)
 
@@ -587,11 +618,12 @@ def _search_shipments_and_wait_compartments(driver: webdriver.Chrome) -> None:
     try:
         WebDriverWait(
             driver, SLOW_SCREEN_TIMEOUT, poll_frequency=1, ignored_exceptions=SLOW_SCREEN_IGNORED_ERRORS
-        ).until(EC.presence_of_element_located((By.ID, "comboPool")))
+        ).until(lambda d: d.find_elements(By.ID, "comboPool") or _vibra_system_error(d))
     except TimeoutException as exc:
         raise RuntimeError(
             f"Tela de Compartimentação não carregou em {SLOW_SCREEN_TIMEOUT}s após 'Pesquisar'."
         ) from exc
+    _raise_if_vibra_system_error(driver, "Pesquisa de Remessas > Pesquisar")
     _wait_page_ready(driver)
     _install_ajax_monitor(driver)
 
@@ -1560,11 +1592,13 @@ def open_fob_query(driver: webdriver.Chrome) -> None:
             lambda d: _first_visible(d, _text_button_xpath(QUERY_SEARCH_BUTTON_TEXT))
         )
     except TimeoutException as exc:
+        _raise_if_vibra_system_error(driver, "Consultar")
         raise RuntimeError(
             f"Tela 'Consultar' da Programação FOB não carregou em {SLOW_SCREEN_TIMEOUT}s "
             f"(botão '{QUERY_SEARCH_BUTTON_TEXT}' não apareceu). {_page_summary(driver)}"
         ) from exc
     _wait_ajax_idle(driver)
+    _raise_if_vibra_system_error(driver, "Consultar")
 
 
 def search_schedules(
@@ -1594,14 +1628,26 @@ def search_schedules(
     _fill_date(driver, _input_after_label(driver, QUERY_DATE_LABEL, 1), f"{date_from:%d/%m/%Y}")
     _fill_date(driver, _input_after_label(driver, QUERY_DATE_LABEL, 2), f"{date_to:%d/%m/%Y}")
     if base:
-        if driver.find_elements(By.ID, QUERY_BASE_SELECT_ID):
-            _select_select2(driver, QUERY_BASE_SELECT_ID, base)
-            _wait_ajax_idle(driver)
-        else:
-            _select_by_label(driver, "Base", base)
+        try:
+            if driver.find_elements(By.ID, QUERY_BASE_SELECT_ID):
+                _select_select2(driver, QUERY_BASE_SELECT_ID, base)
+                _wait_ajax_idle(driver)
+            else:
+                _select_by_label(driver, "Base", base)
+        except Exception as exc:  # noqa: BLE001 - com o erro da Vibra na tela, a Base vem vazia
+            message = _vibra_system_error(driver)
+            if message:
+                raise RuntimeError(
+                    f"A Vibra mostrou um erro na tela 'Consultar' (Base sem opções): \"{message}\" "
+                    "(falha no sistema da Vibra)."
+                ) from exc
+            raise
     selected_client = select_query_client(driver, client) if client else ""
     _click_by_text(driver, QUERY_SEARCH_BUTTON_TEXT)
     _wait_ajax_idle(driver, SLOW_SCREEN_TIMEOUT)
+    # Sem isto a pesquisa com erro parece "programação não encontrada" - e na fila de
+    # exclusão isso conta como já excluída.
+    _raise_if_vibra_system_error(driver, "Consultar > Pesquisar Programações")
     return selected_client
 
 

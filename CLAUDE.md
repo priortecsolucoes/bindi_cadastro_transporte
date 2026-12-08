@@ -310,6 +310,10 @@ Alterar Compartim.   (confirmado via DOM) 'Placa: X' e Transportador em texto fi
                      carregado: td Ação > a[title='Excluir produto do compartimento'] (onclick
                      mojarra '@form') > button.btn-danger (lixeira); vazio: 'Vazio' + select de
                      capacidade; botão verde 'Continuar' (rolar até ele)
+Erro genérico Vibra  form#formMsgs div.alert-warning 'Ocorreu um erro no sistema. Por favor, tente mais
+                     tarde...' (confirmado via DOM em 08/12, na Consultar: Base vem vazia). `_raise_if_vibra_system_error`
+                     checa ao abrir Cadastrar/Consultar, na Base e depois de 'Pesquisar Programações' (senão a
+                     pesquisa parecia "não encontrada" e a exclusão contaria como feita) -> RuntimeError (técnico)
 Protocolo            'Programação criada com sucesso!' + h2 'Número da Programação : 4041588304 -
                      19/11/2026 18:15' (vai no detail do CSV como 'Programação Vibra nº N')
 ```
